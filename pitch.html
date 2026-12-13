@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Gokula Fresh Dairy – Pitch Deck</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{font-family:'Inter',sans-serif;background:#0f1923;color:#fff;}
+
+  /* ── slide container ── */
+  .slide{
+    width:1280px;height:720px;position:relative;overflow:hidden;
+    display:flex;flex-direction:column;page-break-after:always;
+    margin:0 auto 48px;box-shadow:0 24px 80px rgba(0,0,0,.6);
+  }
+
+  /* ══════════════════════════════════════════
+     SLIDE 1 — Problem  (dark navy + red accents)
+  ══════════════════════════════════════════ */
+  .s1{background:linear-gradient(135deg,#0d1b2a 0%,#1a2e44 60%,#0d2818 100%);}
+  .s1 .top-bar{height:6px;background:linear-gradient(90deg,#16a34a,#0ea5e9,#16a34a);}
+
+  /* ══════════════════════════════════════════
+     SLIDE 2 — Solution  (green gradient)
+  ══════════════════════════════════════════ */
+  .s2{background:linear-gradient(135deg,#052e16 0%,#14532d 50%,#0c4a6e 100%);}
+  .s2 .top-bar{height:6px;background:linear-gradient(90deg,#4ade80,#22d3ee,#4ade80);}
+
+  /* ══════════════════════════════════════════
+     SLIDE 3 — Value  (deep teal-navy)
+  ══════════════════════════════════════════ */
+  .s3{background:linear-gradient(135deg,#0f172a 0%,#134e4a 50%,#052e16 100%);}
+  .s3 .top-bar{height:6px;background:linear-gradient(90deg,#f59e0b,#16a34a,#f59e0b);}
+
+  /* shared */
+  .top-bar{width:100%;}
+  .slide-inner{flex:1;display:flex;flex-direction:column;padding:36px 56px 32px;}
+
+  .intern-badge{
+    display:inline-flex;align-items:center;gap:8px;
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);
+    border-radius:999px;padding:5px 16px;font-size:11px;font-weight:600;
+    letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.7);
+    margin-bottom:18px;width:fit-content;
+  }
+  .intern-badge span{color:#4ade80;}
+
+  .slide-eyebrow{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;
+    color:#4ade80;margin-bottom:8px;}
+
+  .slide-title{font-size:34px;font-weight:900;line-height:1.15;color:#fff;margin-bottom:6px;}
+  .slide-title em{font-style:normal;color:#4ade80;}
+  .slide-subtitle{font-size:14px;color:rgba(255,255,255,.55);font-weight:500;margin-bottom:24px;}
+
+  /* ── stat cards ── */
+  .stat-row{display:flex;gap:16px;margin-bottom:24px;}
+  .stat-card{
+    flex:1;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);
+    border-radius:16px;padding:18px 20px;position:relative;overflow:hidden;
+  }
+  .stat-card::before{
+    content:'';position:absolute;top:0;left:0;right:0;height:3px;
+    background:linear-gradient(90deg,#16a34a,#4ade80);
+  }
+  .stat-card.red::before{background:linear-gradient(90deg,#dc2626,#f87171);}
+  .stat-card.amber::before{background:linear-gradient(90deg,#d97706,#fbbf24);}
+  .stat-card.blue::before{background:linear-gradient(90deg,#0ea5e9,#38bdf8);}
+  .stat-val{font-size:36px;font-weight:900;color:#fff;line-height:1;}
+  .stat-label{font-size:11px;font-weight:600;color:rgba(255,255,255,.5);margin-top:6px;text-transform:uppercase;letter-spacing:.06em;}
+  .stat-icon{font-size:28px;margin-bottom:4px;}
+
+  /* ── problem list ── */
+  .problem-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .prob-item{
+    display:flex;align-items:flex-start;gap:12px;
+    background:rgba(220,38,38,.08);border:1px solid rgba(220,38,38,.2);
+    border-radius:12px;padding:14px 16px;
+  }
+  .prob-icon{font-size:22px;line-height:1;flex-shrink:0;margin-top:1px;}
+  .prob-text strong{display:block;font-size:13px;font-weight:700;color:#fca5a5;margin-bottom:2px;}
+  .prob-text span{font-size:11.5px;color:rgba(255,255,255,.55);}
+
+  /* ── solution dashboard cards ── */
+  .dash-row{display:flex;gap:16px;margin-bottom:16px;}
+  .dash-card{
+    flex:1;border-radius:16px;padding:18px 20px;
+    border:1px solid rgba(255,255,255,.1);
+  }
+  .dash-card.customer{background:rgba(22,163,74,.15);border-color:rgba(74,222,128,.2);}
+  .dash-card.staff{background:rgba(14,165,233,.12);border-color:rgba(56,189,248,.2);}
+  .dash-card.admin{background:rgba(168,85,247,.12);border-color:rgba(192,132,252,.2);}
+  .dash-title{font-size:13px;font-weight:800;margin-bottom:10px;display:flex;align-items:center;gap:8px;}
+  .dash-title.customer{color:#4ade80;}
+  .dash-title.staff{color:#38bdf8;}
+  .dash-title.admin{color:#c084fc;}
+  .dash-ul{list-style:none;padding:0;}
+  .dash-ul li{font-size:11px;color:rgba(255,255,255,.65);padding:2.5px 0;padding-left:14px;position:relative;}
+  .dash-ul li::before{content:'✓';position:absolute;left:0;color:#4ade80;font-weight:700;font-size:10px;}
+
+  /* ── arch diagram ── */
+  .arch{
+    display:flex;align-items:center;justify-content:center;gap:0;
+    background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);
+    border-radius:16px;padding:16px 24px;
+  }
+  .arch-col{display:flex;flex-direction:column;gap:8px;align-items:center;}
+  .arch-pill{
+    background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);
+    border-radius:8px;padding:6px 14px;font-size:11px;font-weight:600;color:#fff;white-space:nowrap;
+  }
+  .arch-pill.green{background:rgba(22,163,74,.25);border-color:rgba(74,222,128,.35);color:#4ade80;}
+  .arch-pill.blue{background:rgba(14,165,233,.2);border-color:rgba(56,189,248,.3);color:#38bdf8;}
+  .arch-pill.purple{background:rgba(168,85,247,.2);border-color:rgba(192,132,252,.3);color:#c084fc;}
+  .arch-pill.db{background:rgba(245,158,11,.15);border-color:rgba(251,191,36,.3);color:#fbbf24;font-size:12px;padding:8px 20px;}
+  .arch-arrow{font-size:22px;color:rgba(255,255,255,.3);margin:0 12px;}
+  .arch-box{
+    background:rgba(22,163,74,.2);border:2px solid rgba(74,222,128,.4);
+    border-radius:12px;padding:10px 20px;text-align:center;
+    font-size:12px;font-weight:800;color:#4ade80;white-space:nowrap;
+  }
+  .arch-db-col{display:flex;flex-direction:column;align-items:center;gap:6px;}
+
+  /* ── tech pills ── */
+  .tech-row{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px;}
+  .tech-pill{
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);
+    border-radius:999px;padding:4px 12px;font-size:10.5px;font-weight:600;color:rgba(255,255,255,.7);
+  }
+
+  /* ── before/after table ── */
+  .ba-table{width:100%;border-collapse:collapse;font-size:12px;}
+  .ba-table th{
+    padding:9px 14px;text-align:left;font-size:10px;font-weight:700;
+    letter-spacing:.08em;text-transform:uppercase;color:rgba(255,255,255,.4);
+    border-bottom:1px solid rgba(255,255,255,.1);
+  }
+  .ba-table td{padding:8px 14px;border-bottom:1px solid rgba(255,255,255,.06);}
+  .ba-table tr:hover td{background:rgba(255,255,255,.03);}
+  .before-val{color:#fca5a5;font-weight:600;}
+  .after-val{color:#4ade80;font-weight:700;}
+  .metric-name{color:rgba(255,255,255,.8);font-weight:600;}
+  .target-badge{
+    display:inline-block;background:rgba(245,158,11,.15);border:1px solid rgba(245,158,11,.3);
+    color:#fbbf24;font-size:9px;font-weight:700;border-radius:4px;
+    padding:1px 6px;text-transform:uppercase;letter-spacing:.06em;margin-left:4px;
+  }
+
+  /* ── billing example ── */
+  .billing-box{
+    background:rgba(22,163,74,.12);border:1px solid rgba(74,222,128,.25);
+    border-radius:14px;padding:16px 20px;
+  }
+  .billing-formula{font-size:18px;font-weight:900;color:#4ade80;text-align:center;margin:8px 0;}
+  .billing-note{font-size:11px;color:rgba(255,255,255,.5);text-align:center;}
+
+  /* ── impact statement ── */
+  .impact-box{
+    background:rgba(255,255,255,.05);border-left:4px solid #4ade80;
+    border-radius:0 12px 12px 0;padding:14px 18px;margin-top:14px;
+    font-size:12px;line-height:1.6;color:rgba(255,255,255,.75);
+    font-style:italic;
+  }
+
+  /* ── footer ── */
+  .slide-footer{
+    display:flex;align-items:center;justify-content:space-between;
+    padding-top:16px;border-top:1px solid rgba(255,255,255,.08);
+    margin-top:auto;
+  }
+  .footer-brand{font-size:12px;font-weight:800;color:#4ade80;letter-spacing:.04em;}
+  .footer-tagline{font-size:10px;color:rgba(255,255,255,.35);text-align:center;}
+  .footer-slide{font-size:11px;color:rgba(255,255,255,.25);font-weight:600;}
+
+  .divider{width:100%;height:1px;background:rgba(255,255,255,.08);margin:16px 0;}
+
+  /* print */
+  @media print{
+    body{background:#fff;}
+    .slide{margin:0;box-shadow:none;page-break-after:always;}
+  }
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════════════════════════════════════════
+     SLIDE 1 — THE CLIENT PROBLEM
+══════════════════════════════════════════════════════════ -->
+<div class="slide s1">
+  <div class="top-bar"></div>
+  <div class="slide-inner">
+
+    <div class="intern-badge">
+      🌱 <span>Digital Innovators</span> · Summer AI Internship 2027 · Slide 1 of 3
+    </div>
+
+    <div class="slide-eyebrow">The Client Problem</div>
+    <div class="slide-title">Gokula Fresh Dairy – <em>From Manual Tracking</em><br/>to Smart Dairy Management</div>
+    <div class="slide-subtitle">A family dairy in Vijayanagar, Mysuru · 180 households · Morning milk deliveries · ₹56 per litre</div>
+
+    <!-- Stat row -->
+    <div class="stat-row">
+      <div class="stat-card">
+        <div class="stat-icon">🏘️</div>
+        <div class="stat-val">180</div>
+        <div class="stat-label">Households Served Daily</div>
+      </div>
+      <div class="stat-card amber">
+        <div class="stat-icon">📅</div>
+        <div class="stat-val">2</div>
+        <div class="stat-label">Days Spent on Monthly Billing</div>
+      </div>
+      <div class="stat-card red">
+        <div class="stat-icon">⚠️</div>
+        <div class="stat-val">12</div>
+        <div class="stat-label">Monthly Bill Disputes</div>
+      </div>
+      <div class="stat-card blue">
+        <div class="stat-icon">💰</div>
+        <div class="stat-val">₹56</div>
+        <div class="stat-label">Per Litre Milk Price</div>
+      </div>
+    </div>
+
+    <!-- Problem grid -->
+    <div class="problem-grid">
+      <div class="prob-item">
+        <div class="prob-icon">📓</div>
+        <div class="prob-text">
+          <strong>Paper Notebook Delivery Tracking</strong>
+          <span>Delivery staff record each household in handwritten notebooks every morning — error-prone and hard to audit.</span>
+        </div>
+      </div>
+      <div class="prob-item">
+        <div class="prob-icon">📱</div>
+        <div class="prob-text">
+          <strong>Pause Requests via Phone &amp; WhatsApp</strong>
+          <span>Customers call or message the owner to pause deliveries. Requests are frequently missed or forgotten.</span>
+        </div>
+      </div>
+      <div class="prob-item">
+        <div class="prob-icon">🧾</div>
+        <div class="prob-text">
+          <strong>2 Full Days of Manual Billing Each Month</strong>
+          <span>Owner manually totals each household's deliveries from notebooks to calculate the monthly bill — takes 2 days.</span>
+        </div>
+      </div>
+      <div class="prob-item">
+        <div class="prob-icon">🚨</div>
+        <div class="prob-text">
+          <strong>12 Bill Disputes Every Month</strong>
+          <span>Paused days are sometimes charged in error. Approximately 12 customers dispute their bills each month.</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <div class="footer-brand">🐄 GOKULA FRESH DAIRY</div>
+      <div class="footer-tagline">Smart Deliveries · Accurate Billing · Better Customer Experience</div>
+      <div class="footer-slide">01 / 03</div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════
+     SLIDE 2 — OUR SOLUTION
+══════════════════════════════════════════════════════════ -->
+<div class="slide s2">
+  <div class="top-bar"></div>
+  <div class="slide-inner">
+
+    <div class="intern-badge">
+      🌱 <span>Digital Innovators</span> · Summer AI Internship 2027 · Slide 2 of 3
+    </div>
+
+    <div class="slide-eyebrow">Our Solution</div>
+    <div class="slide-title">Introducing <em>Gokula Fresh Dairy</em><br/>Smart Digital Management System</div>
+    <div class="slide-subtitle">One centralized web application · Three role-based dashboards · Real-time data · Secure access</div>
+
+    <!-- 3 dashboard cards -->
+    <div class="dash-row">
+      <div class="dash-card customer">
+        <div class="dash-title customer">👤 Customer Dashboard</div>
+        <ul class="dash-ul">
+          <li>Secure login and registration</li>
+          <li>View daily milk quantity &amp; price</li>
+          <li>Pause &amp; resume milk deliveries</li>
+          <li>View complete delivery history</li>
+          <li>Running monthly bill (live)</li>
+          <li>Previous bills &amp; payment status</li>
+        </ul>
+      </div>
+      <div class="dash-card staff">
+        <div class="dash-title staff">🚚 Delivery Staff Dashboard</div>
+        <ul class="dash-ul">
+          <li>Individual login per staff member</li>
+          <li>View only assigned customers</li>
+          <li>Customer address &amp; milk quantity</li>
+          <li>Mark: Completed / Not Delivered</li>
+          <li>View pending &amp; completed deliveries</li>
+          <li>Daily delivery history by date</li>
+        </ul>
+      </div>
+      <div class="dash-card admin">
+        <div class="dash-title admin">🛡️ Admin Dashboard</div>
+        <ul class="dash-ul">
+          <li>One authorized administrator</li>
+          <li>Manage customers &amp; delivery staff</li>
+          <li>Assign customers to staff routes</li>
+          <li>Manage subscriptions &amp; pricing</li>
+          <li>Track all daily deliveries</li>
+          <li>Bills, payments &amp; revenue reports</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Architecture diagram -->
+    <div class="arch">
+      <div class="arch-col">
+        <div class="arch-pill green">👤 Customer</div>
+        <div class="arch-pill blue">🚚 Delivery Staff</div>
+        <div class="arch-pill purple">🛡️ Admin</div>
+      </div>
+      <div class="arch-arrow">──▶</div>
+      <div class="arch-box">🐄 Gokula Fresh Dairy<br/>Web Application<br/><span style="font-size:10px;opacity:.7">React · Vite · Tailwind CSS</span></div>
+      <div class="arch-arrow">──▶</div>
+      <div class="arch-db-col">
+        <div class="arch-pill db">🗄️ Supabase PostgreSQL</div>
+        <div style="font-size:10px;color:rgba(255,255,255,.4);text-align:center">Row Level Security · Auth · RLS<br/>9 Tables · Role-Based Policies</div>
+      </div>
+    </div>
+
+    <!-- Tech stack -->
+    <div class="tech-row">
+      <div class="tech-pill">⚛️ React</div>
+      <div class="tech-pill">⚡ Vite</div>
+      <div class="tech-pill">🎨 Tailwind CSS</div>
+      <div class="tech-pill">🗄️ Supabase</div>
+      <div class="tech-pill">🐘 PostgreSQL</div>
+      <div class="tech-pill">🔐 Supabase Auth</div>
+      <div class="tech-pill">🛡️ Row Level Security</div>
+      <div class="tech-pill">🐙 GitHub</div>
+      <div class="tech-pill">▲ Vercel</div>
+    </div>
+
+    <div class="slide-footer">
+      <div class="footer-brand">🐄 GOKULA FRESH DAIRY</div>
+      <div class="footer-tagline">Smart Deliveries · Accurate Billing · Better Customer Experience</div>
+      <div class="footer-slide">02 / 03</div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════
+     SLIDE 3 — BUSINESS VALUE
+══════════════════════════════════════════════════════════ -->
+<div class="slide s3">
+  <div class="top-bar"></div>
+  <div class="slide-inner">
+
+    <div class="intern-badge">
+      🌱 <span>Digital Innovators</span> · Summer AI Internship 2027 · Slide 3 of 3
+    </div>
+
+    <div class="slide-eyebrow">Business Value – Before vs After</div>
+    <div class="slide-title"><em>Measurable Business Value</em> &amp; Expected Impact</div>
+    <div class="slide-subtitle">Baseline metrics from client · After-results labelled as TARGET / EXPECTED IMPACT — not yet measured</div>
+
+    <div style="display:flex;gap:20px;flex:1;min-height:0;">
+
+      <!-- Before/After Table -->
+      <div style="flex:1.4;">
+        <table class="ba-table">
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Before (Baseline)</th>
+              <th>After — Expected Impact</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="metric-name">📋 Delivery Tracking</td>
+              <td class="before-val">Paper notebooks</td>
+              <td class="after-val">Digital · real-time <span class="target-badge">target</span></td>
+            </tr>
+            <tr>
+              <td class="metric-name">📱 Pause Requests</td>
+              <td class="before-val">Phone calls &amp; WhatsApp</td>
+              <td class="after-val">In-app self-service <span class="target-badge">target</span></td>
+            </tr>
+            <tr>
+              <td class="metric-name">📅 Monthly Billing Work</td>
+              <td class="before-val">2 full days manual</td>
+              <td class="after-val">Auto-calculated <span class="target-badge">target</span></td>
+            </tr>
+            <tr>
+              <td class="metric-name">⚠️ Bill Disputes / Month</td>
+              <td class="before-val">12 disputes</td>
+              <td class="after-val">Near zero (pauses excluded) <span class="target-badge">target</span></td>
+            </tr>
+            <tr>
+              <td class="metric-name">👁️ Delivery Visibility</td>
+              <td class="before-val">No real-time view</td>
+              <td class="after-val">Live per-household status <span class="target-badge">target</span></td>
+            </tr>
+            <tr>
+              <td class="metric-name">🏘️ Households Served</td>
+              <td class="before-val">180 (manual)</td>
+              <td class="after-val">180+ scalable <span class="target-badge">target</span></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="impact-box">
+          "Our solution aims to reduce manual billing effort, prevent missed pause requests, improve delivery accountability and reduce billing disputes — giving the dairy owner more time to grow the business."
+        </div>
+      </div>
+
+      <!-- Right column: billing example + closing -->
+      <div style="flex:.7;display:flex;flex-direction:column;gap:14px;">
+
+        <div class="billing-box">
+          <div style="font-size:11px;font-weight:700;color:rgba(255,255,255,.5);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">
+            ✅ Billing Calculation Example
+          </div>
+          <div style="font-size:12px;color:rgba(255,255,255,.7);margin-bottom:8px;">
+            <strong style="color:#fff;">Sharma</strong> · 1 litre/day · 25 completed deliveries
+          </div>
+          <div class="billing-formula">25 × 1 × ₹56 = ₹1,400</div>
+          <div class="billing-note">Paused days &amp; "Not Delivered" records<br/>are <strong style="color:#f87171;">excluded</strong> from billing automatically</div>
+        </div>
+
+        <div style="background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:16px 18px;">
+          <div style="font-size:11px;font-weight:700;color:rgba(255,255,255,.4);text-transform:uppercase;letter-spacing:.08em;margin-bottom:10px;">Key Features Delivered</div>
+          <div style="display:flex;flex-direction:column;gap:7px;">
+            <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:rgba(255,255,255,.75);">
+              <span style="color:#4ade80;font-weight:800;">✓</span> Role-based access control (RLS)
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:rgba(255,255,255,.75);">
+              <span style="color:#4ade80;font-weight:800;">✓</span> Digital pause &amp; resume system
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:rgba(255,255,255,.75);">
+              <span style="color:#4ade80;font-weight:800;">✓</span> Automated bill calculation engine
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:rgba(255,255,255,.75);">
+              <span style="color:#4ade80;font-weight:800;">✓</span> Per-household delivery tracking
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:rgba(255,255,255,.75);">
+              <span style="color:#4ade80;font-weight:800;">✓</span> Multi-staff route management
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:rgba(255,255,255,.75);">
+              <span style="color:#4ade80;font-weight:800;">✓</span> Revenue &amp; payment reports
+            </div>
+          </div>
+        </div>
+
+        <!-- Closing -->
+        <div style="background:linear-gradient(135deg,rgba(22,163,74,.25),rgba(14,165,233,.2));border:1px solid rgba(74,222,128,.3);border-radius:14px;padding:14px 18px;text-align:center;">
+          <div style="font-size:16px;font-weight:900;color:#4ade80;margin-bottom:4px;">🐄 Gokula Fresh Dairy</div>
+          <div style="font-size:11px;color:rgba(255,255,255,.7);line-height:1.6;">
+            Smart Deliveries.<br/>Accurate Billing.<br/>Better Customer Experience.
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="slide-footer">
+      <div class="footer-brand">🐄 GOKULA FRESH DAIRY</div>
+      <div class="footer-tagline">Digital Innovators · Summer AI Internship 2027</div>
+      <div class="footer-slide">03 / 03</div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
