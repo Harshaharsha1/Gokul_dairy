@@ -1,15 +1,15 @@
 import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { LogOut, Menu, X } from 'lucide-react';
+import { LogOut, Menu, X, Droplets } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 function CowIcon() {
   return (
-    <svg width="36" height="36" viewBox="0 0 80 80" fill="none">
-      <circle cx="40" cy="40" r="38" fill="#fff" stroke="#16a34a" strokeWidth="2.5"/>
-      <ellipse cx="40" cy="47" rx="18" ry="13" fill="#f0fdf4" stroke="#16a34a" strokeWidth="1.5"/>
-      <ellipse cx="34" cy="45" rx="5" ry="6" fill="#bbf7d0"/>
-      <ellipse cx="47" cy="48" rx="4" ry="5" fill="#bbf7d0"/>
+    <svg width="32" height="32" viewBox="0 0 80 80" fill="none">
+      <circle cx="40" cy="40" r="38" fill="#fff" stroke="#16a34a" strokeWidth="2"/>
+      <ellipse cx="40" cy="46" rx="18" ry="14" fill="#f0fdf4" stroke="#16a34a" strokeWidth="1.5"/>
+      <ellipse cx="34" cy="44" rx="5" ry="6" fill="#bbf7d0"/>
+      <ellipse cx="47" cy="47" rx="4" ry="5" fill="#bbf7d0"/>
       <ellipse cx="40" cy="30" rx="11" ry="10" fill="#fff" stroke="#16a34a" strokeWidth="1.5"/>
       <ellipse cx="28" cy="27" rx="4" ry="6" fill="#fff" stroke="#16a34a" strokeWidth="1.5"/>
       <ellipse cx="52" cy="27" rx="4" ry="6" fill="#fff" stroke="#16a34a" strokeWidth="1.5"/>
@@ -24,10 +24,10 @@ function CowIcon() {
   );
 }
 
-const ROLE_THEME = {
-  ADMIN:          { gradient:'from-green-800 to-green-700',  activeBg:'bg-green-700',  badge:'bg-green-100 text-green-800',  ring:'ring-green-200'  },
-  DELIVERY_STAFF: { gradient:'from-teal-800 to-teal-700',    activeBg:'bg-teal-700',   badge:'bg-teal-100 text-teal-800',    ring:'ring-teal-200'   },
-  CUSTOMER:       { gradient:'from-emerald-800 to-emerald-700', activeBg:'bg-emerald-700', badge:'bg-emerald-100 text-emerald-800', ring:'ring-emerald-200'},
+const ROLE_COLORS = {
+  ADMIN:          { bg: 'bg-green-700',  light: 'bg-green-50',  text: 'text-green-700',  badge: 'bg-green-100 text-green-800'  },
+  DELIVERY_STAFF: { bg: 'bg-teal-700',   light: 'bg-teal-50',   text: 'text-teal-700',   badge: 'bg-teal-100 text-teal-800'    },
+  CUSTOMER:       { bg: 'bg-emerald-700',light: 'bg-emerald-50',text: 'text-emerald-700',badge: 'bg-emerald-100 text-emerald-800'},
 };
 
 export default function RoleLayout({ roleTitle, roleSubtitle, navItems, children }) {
@@ -35,96 +35,73 @@ export default function RoleLayout({ roleTitle, roleSubtitle, navItems, children
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const theme = ROLE_THEME[profile?.role] || ROLE_THEME.CUSTOMER;
+  const rc = ROLE_COLORS[profile?.role] || ROLE_COLORS.CUSTOMER;
 
   async function handleLogout() {
     await signOut();
     navigate('/login', { replace: true });
   }
 
-  const SidebarContent = (
+  const Sidebar = (
     <div className="flex h-full flex-col bg-white border-r border-gray-100">
 
-      {/* Brand */}
-      <div className={`bg-gradient-to-br ${theme.gradient} px-5 py-6`}>
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="animate-float" style={{animationDuration:'4s'}}>
-              <CowIcon/>
-            </div>
-            <div>
-              <p className="text-base font-black text-white leading-none">Gokula</p>
-              <p className="text-base font-black text-green-200 leading-none">Fresh Dairy</p>
-              <p className="text-[10px] text-green-300/70 font-medium mt-0.5 italic">Pure · Fresh · Healthy</p>
-            </div>
+      {/* ── Brand ── */}
+      <div className="flex items-center justify-between px-5 py-5 border-b border-gray-100">
+        <div className="flex items-center gap-3">
+          <CowIcon />
+          <div>
+            <p className="text-sm font-black text-green-800 leading-none">Gokula</p>
+            <p className="text-sm font-black text-green-600 leading-none">Fresh Dairy</p>
           </div>
-          <button type="button" onClick={() => setDrawerOpen(false)}
-            className="lg:hidden rounded-xl p-1.5 text-white/60 hover:text-white hover:bg-white/10 transition-colors">
-            <X className="h-5 w-5"/>
-          </button>
         </div>
-
-        {/* User profile card */}
-        <div className="mt-5 rounded-2xl bg-white/10 border border-white/15 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/20 text-white font-black text-base">
-              {(profile?.full_name || 'U')[0].toUpperCase()}
-            </div>
-            <div className="min-w-0">
-              <p className="font-bold text-white text-sm truncate">{profile?.full_name || 'User'}</p>
-              <p className="text-xs text-green-200/70 truncate">{profile?.email}</p>
-            </div>
-          </div>
-          <span className={`mt-2.5 inline-block rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide ${theme.badge}`}>
-            {profile?.role?.replace('_',' ')}
-          </span>
-        </div>
+        <button type="button" onClick={() => setDrawerOpen(false)}
+          className="lg:hidden rounded-lg p-1.5 text-gray-400 hover:bg-gray-100">
+          <X className="h-5 w-5" />
+        </button>
       </div>
 
-      {/* Navigation */}
+      {/* ── Role badge ── */}
+      <div className={`mx-4 mt-4 rounded-2xl ${rc.light} px-4 py-3`}>
+        <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">Signed in as</p>
+        <p className="font-black text-gray-800 text-sm mt-0.5 truncate">{profile?.full_name || 'User'}</p>
+        <p className="text-xs text-gray-500 truncate">{profile?.email}</p>
+        <span className={`mt-2 inline-block rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase ${rc.badge}`}>
+          {profile?.role?.replace('_', ' ')}
+        </span>
+      </div>
+
+      {/* ── Nav ── */}
       <div className="flex-1 px-4 pt-5 pb-4 overflow-y-auto">
-        <p className="px-2 text-[10px] font-black tracking-widest text-gray-400 uppercase mb-3">Navigation</p>
+        <p className="px-2 text-[10px] font-bold tracking-widest text-gray-400 uppercase mb-2">Menu</p>
         <nav className="space-y-1">
-          {navItems.map((item, i) => {
+          {navItems.map(item => {
             const Icon = item.icon;
             return (
               <NavLink key={item.to} to={item.to} end={item.end}
                 onClick={() => setDrawerOpen(false)}
-                style={{ animationDelay: `${i * 50}ms` }}
                 className={({ isActive }) =>
-                  `relative flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition-all duration-200 group animate-slideLeft ${
+                  `flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition-all ${
                     isActive
-                      ? `${theme.activeBg} text-white shadow-lg`
-                      : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+                      ? `${rc.bg} text-white shadow-md`
+                      : `text-gray-600 hover:${rc.light} hover:${rc.text}`
                   }`
                 }>
-                {({ isActive }) => (
-                  <>
-                    {isActive && (
-                      <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-white/50 rounded-r-full"/>
-                    )}
-                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200 ${
-                      isActive ? 'bg-white/20' : 'bg-gray-100 group-hover:bg-gray-200'
-                    }`}>
-                      <Icon className="h-4 w-4"/>
-                    </span>
-                    <span>{item.label}</span>
-                  </>
-                )}
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{item.label}</span>
               </NavLink>
             );
           })}
         </nav>
       </div>
 
-      {/* Logout */}
+      {/* ── Logout ── */}
       <div className="p-4 border-t border-gray-100">
         <button type="button" onClick={handleLogout}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-gray-100 bg-white px-4 py-2.5 text-xs font-bold text-gray-700 hover:border-red-200 hover:bg-red-50 hover:text-red-700 transition-all duration-200 hover:-translate-y-0.5 group">
-          <LogOut className="h-4 w-4 group-hover:rotate-12 transition-transform duration-200"/>
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-gray-200 bg-white px-4 py-2.5 text-xs font-bold text-gray-700 hover:border-red-200 hover:bg-red-50 hover:text-red-700 transition-all">
+          <LogOut className="h-4 w-4" />
           Sign Out
         </button>
-        <p className="text-center text-[10px] text-gray-400 mt-3 font-medium">
+        <p className="text-center text-[10px] text-gray-400 mt-3">
           © 2026 Gokula Fresh Dairy
         </p>
       </div>
@@ -132,55 +109,53 @@ export default function RoleLayout({ roleTitle, roleSubtitle, navItems, children
   );
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-green-50/60 via-white to-emerald-50/30">
+    <div className="min-h-screen bg-gradient-to-br from-green-50/60 via-white to-emerald-50/40">
 
       {/* Desktop sidebar */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64 animate-slideLeft">
-        {SidebarContent}
+      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64">
+        {Sidebar}
       </aside>
 
       {/* Mobile drawer */}
       {drawerOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm animate-fadeIn" onClick={() => setDrawerOpen(false)}/>
-          <aside className="relative z-50 w-64 shadow-2xl animate-slideLeft">{SidebarContent}</aside>
+          <div className="fixed inset-0 bg-black/40" onClick={() => setDrawerOpen(false)} />
+          <aside className="relative z-50 w-64 shadow-2xl">{Sidebar}</aside>
         </div>
       )}
 
       <div className="lg:pl-64">
-
-        {/* Top header */}
-        <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-gray-100 shadow-sm">
+        {/* ── Top header ── */}
+        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-gray-100 shadow-sm">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
             <div className="flex items-center gap-3">
               <button type="button" onClick={() => setDrawerOpen(true)}
-                className="lg:hidden rounded-2xl border-2 border-green-100 bg-green-50 p-2 text-green-700 hover:bg-green-100 transition-all">
-                <Menu className="h-5 w-5"/>
+                className="lg:hidden rounded-xl border border-green-200 bg-green-50 p-2 text-green-700 hover:bg-green-100">
+                <Menu className="h-5 w-5" />
               </button>
               <div>
-                <h2 className="text-base font-black text-gray-800 sm:text-lg leading-tight">{roleTitle}</h2>
+                <h2 className="text-base font-black text-gray-800 sm:text-lg leading-none">{roleTitle}</h2>
                 {roleSubtitle && <p className="hidden text-xs text-gray-500 sm:block mt-0.5">{roleSubtitle}</p>}
               </div>
             </div>
 
             <div className="flex items-center gap-3">
+              {/* Mobile: show name */}
               <div className="hidden sm:flex flex-col items-end">
                 <p className="text-xs font-bold text-gray-700">{profile?.full_name}</p>
-                <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${theme.badge}`}>
-                  {profile?.role?.replace('_',' ')}
-                </span>
+                <span className={`text-[10px] font-bold uppercase ${rc.text}`}>{profile?.role?.replace('_',' ')}</span>
               </div>
               <button type="button" onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 rounded-2xl border-2 border-gray-100 bg-white px-3 py-1.5 text-xs font-bold text-gray-700 hover:border-red-200 hover:bg-red-50 hover:text-red-700 transition-all duration-200 group">
-                <LogOut className="h-3.5 w-3.5 group-hover:rotate-12 transition-transform"/>
+                className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-xs font-bold text-gray-700 hover:border-red-200 hover:bg-red-50 hover:text-red-700 transition-all">
+                <LogOut className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Sign Out</span>
               </button>
             </div>
           </div>
         </header>
 
-        {/* Page content */}
-        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 page-wrapper">
+        {/* ── Page content ── */}
+        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
           {children}
         </main>
       </div>
