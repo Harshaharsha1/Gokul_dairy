@@ -270,6 +270,20 @@ function StaffHome({
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-3 rounded-2xl border border-green-100 bg-white p-4 shadow-xs sm:flex-row sm:items-center">
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">
+            Hello, {staffProfile.full_name}
+          </h2>
+          <p className="text-xs text-slate-500">
+            Assigned Route: {staffProfile.route_name} • {todayIsoDate()}
+          </p>
+        </div>
+        <span className="w-fit rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800">
+          {finishedStops} / {activeStops.length} Stops Completed ({pct}%)
+        </span>
+      </div>
+
       <div className="rounded-2xl border border-green-100 bg-white p-4 shadow-xs">
         <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
           <span>Today&apos;s Route Completion ({finishedStops} of {activeStops.length} active stops)</span>
@@ -372,11 +386,11 @@ function StaffDeliveriesPage({ stops, submittingId, onMarkStatus, onResetStatus 
               },
               {
                 id: 'completed',
-                label: `Completed (${stops.filter((s) => s.status === 'completed').length})`,
+                label: `Delivered (${stops.filter((s) => s.status === 'completed').length})`,
               },
               {
                 id: 'not_delivered',
-                label: `Not Delivered (${stops.filter((s) => s.status === 'not_delivered').length})`,
+                label: `Missed (${stops.filter((s) => s.status === 'not_delivered').length})`,
               },
             ].map((tab) => (
               <button
@@ -454,7 +468,7 @@ function StaffDeliveriesPage({ stops, submittingId, onMarkStatus, onResetStatus 
                         className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-green-700 px-3 py-2.5 text-xs font-bold text-white hover:bg-green-800 disabled:opacity-60"
                       >
                         <CheckCircle2 className="h-4 w-4" />
-                        {busy ? 'Saving...' : 'Completed'}
+                        {busy ? 'Saving...' : 'Mark Delivered'}
                       </button>
                       <button
                         type="button"
@@ -463,7 +477,7 @@ function StaffDeliveriesPage({ stops, submittingId, onMarkStatus, onResetStatus 
                         className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-60"
                       >
                         <XCircle className="h-4 w-4" />
-                        Not Delivered
+                        Mark Missed
                       </button>
                     </div>
                   ) : (
@@ -476,8 +490,8 @@ function StaffDeliveriesPage({ stops, submittingId, onMarkStatus, onResetStatus 
                         }
                       >
                         {stop.status === 'completed'
-                          ? 'Completed (Recorded)'
-                          : 'Not Delivered (Recorded)'}
+                          ? 'Delivered (Recorded)'
+                          : 'Missed (Recorded)'}
                       </span>
                       <div className="flex items-center gap-2">
                         <span

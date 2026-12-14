@@ -137,7 +137,11 @@ export function calculateCustomerPeriodBill({
       return;
     }
 
-    if (d.status === 'not_delivered' || d.status === 'missed') {
+    if (
+      d.status === 'not_delivered' ||
+      d.status === 'missed' ||
+      d.status === 'cancelled'
+    ) {
       missedDays += 1;
       return;
     }

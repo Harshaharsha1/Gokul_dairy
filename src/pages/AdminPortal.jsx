@@ -23,16 +23,20 @@ import {
   Clock,
   PlayCircle,
   Search,
+  FileBarChart2,
+  XCircle,
 } from 'lucide-react';
 import RoleLayout from '../components/RoleLayout';
 import StatCard from '../components/StatCard';
 import AiDairyAssistant from '../components/AiDairyAssistant';
+import AdminReportsPage from '../components/AdminReportsPage';
 import { useAuth } from '../context/AuthContext';
 import { dairyService, todayIsoDate } from '../services/dairyService';
 import {
   BILL_STATUS_LABELS,
   calculateCustomerPeriodBill,
   extractBillingMonths,
+  extractBillingPeriods,
   getCycleForDate,
 } from '../utils/billingCalculator';
 
@@ -80,8 +84,9 @@ const ADMIN_NAV = [
   { to: '/admin/staff', label: 'Delivery Staff', icon: Truck },
   { to: '/admin/assignments', label: 'Staff Assignments', icon: UserCheck },
   { to: '/admin/subscriptions', label: 'Subscriptions', icon: PauseCircle },
-  { to: '/admin/deliveries', label: 'Delivery Reports', icon: CalendarDays },
+  { to: '/admin/deliveries', label: 'Delivery Management', icon: CalendarDays },
   { to: '/admin/billing', label: 'Billing & Payments', icon: Receipt },
+  { to: '/admin/reports', label: 'Reports', icon: FileBarChart2 },
   { to: '/admin/settings', label: 'Milk Price Settings', icon: Settings },
 ];
 
@@ -118,6 +123,40 @@ export default function AdminPortal() {
     if (!data) return [currentPeriod.monthKey];
     return extractBillingMonths(data.deliveries, data.bills, currentPeriod.monthKey);
   }, [data, currentPeriod.monthKey]);
+
+  const availablePeriods = useMemo(() => {
+    if (!data) return [];
+    return extractBillingPeriods(data.deliveries, data.bills, today);
+  }, [data, today]);
+
+  const allCompletedPeriodBills = useMemo(() => {
+    if (!data) return [];
+    const subByCust = new Map(data.subscriptions.map((s) => [s.customer_id, s]));
+    const storedByPeriodCust = new Map(
+      data.bills.map((b) => [
+        `${b.customer_id}-${String(b.billing_month).slice(0, 7)}-C${Number(b.billing_cycle || 1)}`,
+        b,
+      ])
+    );
+    const results = [];
+    availablePeriods.forEach((p) => {
+      data.customers.forEach((customer) => {
+        results.push(
+          calculateCustomerPeriodBill({
+            customer,
+            subscription: subByCust.get(customer.id),
+            deliveries: data.deliveries,
+            pauses: data.pauses,
+            monthKey: p.monthKey,
+            cycle: p.cycle,
+            milkPrice: data.milkPrice,
+            storedBill: storedByPeriodCust.get(`${customer.id}-${p.key}`) || null,
+          })
+        );
+      });
+    });
+    return results;
+  }, [data, availablePeriods]);
 
   const computedBillsForSelectedPeriod = useMemo(() => {
     if (!data) return [];
@@ -207,6 +246,7 @@ export default function AdminPortal() {
               <AdminHome
                 data={data}
                 monthlyBills={computedBillsForSelectedPeriod}
+                allPeriodBills={allCompletedPeriodBills}
                 selectedMonthKey={selectedMonthKey}
               />
             }
@@ -274,6 +314,8 @@ export default function AdminPortal() {
                 adminUserId={user?.id}
                 adminName={profile?.full_name || user?.email || 'Admin'}
                 availableMonths={availableMonths}
+                availablePeriods={availablePeriods}
+                allPeriodBills={allCompletedPeriodBills}
                 selectedMonthKey={selectedMonthKey}
                 onMonthChange={setSelectedMonthKey}
                 selectedCycle={selectedCycle}
@@ -282,6 +324,19 @@ export default function AdminPortal() {
                 onSuccess={setSuccessMsg}
                 onError={setErrorMsg}
                 onReload={loadData}
+              />
+            }
+          />
+          <Route
+            path="reports"
+            element={
+              <AdminReportsPage
+                data={data}
+                availableMonths={availableMonths}
+                selectedMonthKey={selectedMonthKey}
+                onMonthChange={setSelectedMonthKey}
+                selectedCycle={selectedCycle}
+                onCycleChange={setSelectedCycle}
               />
             }
           />
@@ -303,18 +358,22 @@ export default function AdminPortal() {
   );
 }
 
-function AdminHome({ data, monthlyBills, selectedMonthKey }) {
+function AdminHome({ data, monthlyBills, allPeriodBills = [], selectedMonthKey }) {
   const today = todayIsoDate();
   const activeSubs = data.subscriptions.filter(
     (s) => s.status === 'active'
   ).length;
-  const pausedSubs = data.subscriptions.filter(
-    (s) => s.status === 'paused'
-  ).length;
+  const activePauses = data.pauses.filter((p) => p.status === 'active').length;
 
   const todaysDeliveries = data.deliveries.filter(
     (d) => d.delivery_date === today
   );
+  const completedDeliveriesCount = data.deliveries.filter(
+    (d) => d.status === 'completed' || d.status === 'delivered'
+  ).length;
+  const missedDeliveriesCount = data.deliveries.filter((d) =>
+    ['not_delivered', 'missed', 'cancelled'].includes(d.status)
+  ).length;
   const todaysCompleted = todaysDeliveries.filter(
     (d) => d.status === 'completed' || d.status === 'delivered'
   ).length;
@@ -326,13 +385,20 @@ function AdminHome({ data, monthlyBills, selectedMonthKey }) {
     .filter((d) => d.status === 'completed' || d.status === 'delivered')
     .reduce((sum, d) => sum + Number(d.quantity || 0), 0);
 
-  const totalMonthlyRevenue = monthlyBills.reduce(
+  const pendingApprovalBills = allPeriodBills.filter(
+    (b) => b.paymentStatus === 'pending_approval'
+  );
+  const pendingPaymentBills = allPeriodBills.filter(
+    (b) => b.isPeriodComplete && b.paymentStatus !== 'paid' && b.totalAmount > 0
+  );
+  const pendingPaymentsAmount = pendingPaymentBills.reduce(
     (sum, b) => sum + b.totalAmount,
     0
   );
-  const pendingPaymentsAmount = monthlyBills
-    .filter((b) => b.paymentStatus !== 'paid')
-    .reduce((sum, b) => sum + b.totalAmount, 0);
+  const totalPaymentsReceived = data.payments.reduce(
+    (sum, p) => sum + Number(p.amount || 0),
+    0
+  );
 
   const assignedCustomerIds = new Set(data.assignments.map((a) => a.customer_id));
   const unassignedCount = data.customers.filter(
@@ -364,20 +430,13 @@ function AdminHome({ data, monthlyBills, selectedMonthKey }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard
           title="Total Customers"
           value={data.customers.length}
-          subtitle={`${data.customers.filter((c) => c.is_active).length} active accounts`}
+          subtitle={`${data.customers.filter((c) => c.is_active).length} active accounts • ${data.deliveryStaff.length} staff`}
           icon={Users}
           tone="emerald"
-        />
-        <StatCard
-          title="Total Delivery Staff"
-          value={data.deliveryStaff.length}
-          subtitle={`${data.deliveryStaff.filter((s) => s.is_active).length} active staff`}
-          icon={Truck}
-          tone="sky"
         />
         <StatCard
           title="Active Subscriptions"
@@ -387,39 +446,53 @@ function AdminHome({ data, monthlyBills, selectedMonthKey }) {
           tone="emerald"
         />
         <StatCard
-          title="Paused Subscriptions"
-          value={pausedSubs}
-          subtitle={`${data.pauses.filter((p) => p.status === 'active').length} active pause windows`}
-          icon={PauseCircle}
-          tone="amber"
+          title="Today's Deliveries"
+          value={todaysDeliveries.length}
+          subtitle={`${todaysCompleted} completed • ${todaysPending} pending (${today})`}
+          icon={Truck}
+          tone="sky"
         />
         <StatCard
-          title="Today's Completed"
-          value={todaysCompleted}
-          subtitle={`Date: ${today}`}
+          title="Completed Deliveries"
+          value={completedDeliveriesCount}
+          subtitle={`${totalMilkDelivered.toFixed(1)} L total delivered`}
           icon={CheckCircle2}
           tone="emerald"
         />
         <StatCard
-          title="Pending Deliveries"
-          value={todaysPending}
-          subtitle="Due on today's routes"
+          title="Missed Deliveries"
+          value={missedDeliveriesCount}
+          subtitle="Excluded from billing"
+          icon={XCircle}
+          tone="red"
+        />
+        <StatCard
+          title="Active Pauses"
+          value={activePauses}
+          subtitle="Excluded from billing"
+          icon={PauseCircle}
+          tone="amber"
+        />
+        <StatCard
+          title="Pending Bill Approvals"
+          value={pendingApprovalBills.length}
+          subtitle="Completed 15-day bills awaiting approval"
           icon={Clock}
           tone="amber"
         />
         <StatCard
-          title="15-Day Period Revenue"
-          value={`₹${totalMonthlyRevenue.toLocaleString('en-IN')}`}
-          subtitle={`${totalMilkDelivered.toFixed(1)} L total delivered`}
-          icon={IndianRupee}
-          tone="emerald"
-        />
-        <StatCard
           title="Pending Payments"
           value={`₹${pendingPaymentsAmount.toLocaleString('en-IN')}`}
-          subtitle={`${monthlyBills.filter((b) => b.paymentStatus !== 'paid' && b.totalAmount > 0).length} unpaid bills (${monthlyBills[0]?.periodLabel || selectedMonthKey})`}
+          subtitle={`${pendingPaymentBills.length} unpaid completed period bills`}
           icon={Receipt}
           tone="amber"
+        />
+        <StatCard
+          title="Total Payments Received"
+          value={`₹${totalPaymentsReceived.toLocaleString('en-IN')}`}
+          subtitle={`${data.payments.length} confirmed receipt(s)`}
+          icon={IndianRupee}
+          tone="emerald"
         />
       </div>
 
@@ -1475,6 +1548,8 @@ function AdminBillingPage({
   adminUserId,
   adminName,
   availableMonths,
+  availablePeriods = [],
+  allPeriodBills = [],
   selectedMonthKey,
   onMonthChange,
   selectedCycle,
@@ -1490,6 +1565,49 @@ function AdminBillingPage({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
+
+  const [paySearch, setPaySearch] = useState('');
+  const [payDate, setPayDate] = useState('');
+  const [payMethodFilter, setPayMethodFilter] = useState('all');
+
+  const readyPeriodsSummary = useMemo(() => {
+    return availablePeriods
+      .map((p) => {
+        const periodBills = allPeriodBills.filter(
+          (b) => b.monthKey === p.monthKey && b.cycle === p.cycle
+        );
+        const pendingApprovalCount = periodBills.filter(
+          (b) => b.paymentStatus === 'pending_approval'
+        ).length;
+        const approvedCount = periodBills.filter(
+          (b) => b.paymentStatus === 'approved' && b.totalAmount > 0
+        ).length;
+        return {
+          ...p,
+          pendingApprovalCount,
+          approvedCount,
+        };
+      })
+      .filter((p) => p.pendingApprovalCount > 0 || p.approvedCount > 0);
+  }, [availablePeriods, allPeriodBills]);
+
+  const filteredPayments = useMemo(() => {
+    return data.payments.filter((p) => {
+      const custName = (
+        data.customers.find((c) => c.id === p.customer_id)?.name || 'Customer'
+      ).toLowerCase();
+      if (paySearch.trim() && !custName.includes(paySearch.trim().toLowerCase())) {
+        return false;
+      }
+      if (payDate && !String(p.paid_at).startsWith(payDate)) {
+        return false;
+      }
+      if (payMethodFilter !== 'all' && p.payment_method !== payMethodFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [data.payments, data.customers, paySearch, payDate, payMethodFilter]);
 
   const isPeriodReady = monthlyBills.some((b) => b.isPeriodComplete);
   const periodLabel = monthlyBills[0]?.periodLabel || (selectedCycle === 1 ? 'Day 1–15' : 'Day 16–30/31');
@@ -1706,6 +1824,36 @@ function AdminBillingPage({
           </div>
         </div>
 
+        {readyPeriodsSummary.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-green-200 bg-green-50/70 px-4 py-2.5 text-xs">
+            <span className="font-bold text-green-900">
+              Completed 15-Day Cycles Ready for Action:
+            </span>
+            {readyPeriodsSummary.map((p) => {
+              const active =
+                p.monthKey === selectedMonthKey && p.cycle === Number(selectedCycle);
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => {
+                    onMonthChange(p.monthKey);
+                    onCycleChange(p.cycle);
+                    setPage(1);
+                  }}
+                  className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                    active
+                      ? 'bg-green-700 text-white'
+                      : 'border border-green-200 bg-white text-green-800 hover:bg-green-100'
+                  }`}
+                >
+                  {p.monthKey} ({p.periodLabel}) — {p.pendingApprovalCount} to approve, {p.approvedCount} unpaid
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {!isPeriodReady && (
           <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
             <Clock className="h-4 w-4 shrink-0 text-amber-700" />
@@ -1824,15 +1972,57 @@ function AdminBillingPage({
 
       {/* Recorded Payments History */}
       <div className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs">
-        <h3 className="text-base font-bold text-slate-900">
-          Payments History ({data.payments.length})
-        </h3>
-        <p className="text-xs text-slate-500">
-          All recorded customer payments stored in Supabase
-        </p>
-        {data.payments.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              Payments History ({filteredPayments.length} of {data.payments.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Filter confirmed payments by customer, date, or payment method
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={paySearch}
+                onChange={(e) => setPaySearch(e.target.value)}
+                placeholder="Filter by customer..."
+                className="rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs outline-none focus:border-green-500 focus:bg-white"
+              />
+            </div>
+            <input
+              type="date"
+              value={payDate}
+              onChange={(e) => setPayDate(e.target.value)}
+              className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold outline-none focus:border-green-500"
+            />
+            {payDate && (
+              <button
+                type="button"
+                onClick={() => setPayDate('')}
+                className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600"
+              >
+                All Dates
+              </button>
+            )}
+            <select
+              value={payMethodFilter}
+              onChange={(e) => setPayMethodFilter(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none focus:border-green-500"
+            >
+              <option value="all">All Methods</option>
+              <option value="UPI">UPI</option>
+              <option value="Cash">Cash</option>
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="Card">Card</option>
+            </select>
+          </div>
+        </div>
+        {filteredPayments.length === 0 ? (
           <p className="mt-4 text-sm text-slate-500">
-            No payments recorded yet.
+            No matching payments recorded yet.
           </p>
         ) : (
           <div className="mt-4 overflow-x-auto">
@@ -1847,7 +2037,7 @@ function AdminBillingPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {data.payments.map((p) => (
+                {filteredPayments.map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 pr-4 font-semibold text-slate-900">
                       {data.customers.find((c) => c.id === p.customer_id)?.name ||

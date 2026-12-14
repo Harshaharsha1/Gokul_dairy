@@ -121,7 +121,7 @@ create table public.deliveries (
   quantity numeric(6, 2) not null default 0 check (quantity >= 0),
   unit_price numeric(10, 2) not null default 56.00 check (unit_price >= 0),
   status text not null default 'pending'
-    check (status in ('pending', 'completed', 'not_delivered', 'paused')),
+    check (status in ('pending', 'completed', 'not_delivered', 'paused', 'cancelled')),
   delivered_at timestamptz,
   notes text not null default '',
   is_demo boolean not null default false,
@@ -326,6 +326,209 @@ create trigger trg_guard_bill_lifecycle
   before insert or update on public.bills
   for each row
   execute function private.guard_bill_lifecycle();
+
+-- Server-side RPC: Admin approves a completed 15-day bill (recomputes totals from deliveries)
+create or replace function public.approve_period_bill(
+  p_customer_id uuid,
+  p_billing_month date,
+  p_billing_cycle integer
+)
+returns public.bills
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_role text := private.current_user_role();
+  v_admin_name text;
+  v_month_start date := date_trunc('month', p_billing_month)::date;
+  v_cycle integer := case when p_billing_cycle = 2 then 2 else 1 end;
+  v_period_start date;
+  v_period_end date;
+  v_period_label text;
+  v_period_days integer;
+  v_ist_today date := (now() at time zone 'Asia/Kolkata')::date;
+  v_milk_price numeric(10, 2);
+  v_total_litres numeric(10, 2) := 0;
+  v_completed_days integer := 0;
+  v_paused_days integer := 0;
+  v_missed_days integer := 0;
+  v_total_amount numeric(10, 2) := 0;
+  v_resolved_days integer := 0;
+  v_existing public.bills%rowtype;
+  v_result public.bills%rowtype;
+begin
+  if v_uid is null or v_role <> 'ADMIN' then
+    raise exception 'Unauthorized: Only Admin can approve bills.';
+  end if;
+
+  if v_cycle = 1 then
+    v_period_start := v_month_start;
+    v_period_end := (v_month_start + 14);
+    v_period_label := 'Day 1–15';
+  else
+    v_period_start := (v_month_start + 15);
+    v_period_end := ((date_trunc('month', v_month_start) + interval '1 month - 1 day')::date);
+    v_period_label := 'Day 16–' || extract(day from v_period_end)::integer::text;
+  end if;
+  v_period_days := (v_period_end - v_period_start + 1);
+
+  select coalesce(full_name, email, 'Admin') into v_admin_name
+  from public.profiles where id = v_uid;
+
+  select coalesce(s.milk_price, a.numeric_value, 56.00) into v_milk_price
+  from (select 1) dummy
+  left join public.subscriptions s on s.customer_id = p_customer_id
+  left join public.app_settings a on a.setting_key = 'milk_price';
+
+  with dedup as (
+    select distinct on (d.delivery_date)
+      d.delivery_date,
+      d.status,
+      d.quantity,
+      coalesce(nullif(d.unit_price, 0), v_milk_price) as unit_price,
+      exists (
+        select 1 from public.pauses p
+        where p.customer_id = p_customer_id
+          and d.delivery_date between p.start_date and p.end_date
+      ) as is_in_pause
+    from public.deliveries d
+    where d.customer_id = p_customer_id
+      and d.delivery_date between v_period_start and v_period_end
+    order by d.delivery_date, d.created_at desc
+  )
+  select
+    coalesce(sum(case when not is_in_pause and status in ('completed', 'delivered') and quantity > 0 then quantity else 0 end), 0),
+    count(*) filter (where not is_in_pause and status in ('completed', 'delivered') and quantity > 0),
+    count(*) filter (where is_in_pause or status = 'paused'),
+    count(*) filter (where not is_in_pause and status in ('not_delivered', 'missed', 'cancelled')),
+    coalesce(sum(case when not is_in_pause and status in ('completed', 'delivered') and quantity > 0 then round(quantity * unit_price, 2) else 0 end), 0)
+  into v_total_litres, v_completed_days, v_paused_days, v_missed_days, v_total_amount
+  from dedup;
+
+  v_resolved_days := v_completed_days + v_paused_days + v_missed_days;
+  if not (v_ist_today > v_period_end or v_resolved_days >= v_period_days) then
+    raise exception 'Billing period (%) is still in progress. Approval is enabled only after completion of 15 days.', v_period_label;
+  end if;
+
+  select * into v_existing
+  from public.bills
+  where customer_id = p_customer_id
+    and billing_month = v_month_start
+    and billing_cycle = v_cycle;
+
+  if v_existing.id is not null and v_existing.payment_status in ('approved', 'paid') then
+    raise exception 'Duplicate approval blocked: this bill is already %.', v_existing.payment_status;
+  end if;
+
+  insert into public.bills (
+    customer_id, billing_month, billing_cycle, period_start, period_end, period_label,
+    milk_price, total_litres, completed_days, paused_days, missed_days, total_amount,
+    payment_status, due_date, approved_at, approved_by, approved_by_name, updated_at
+  )
+  values (
+    p_customer_id, v_month_start, v_cycle, v_period_start, v_period_end, v_period_label,
+    v_milk_price, v_total_litres, v_completed_days, v_paused_days, v_missed_days, v_total_amount,
+    'approved', v_period_end + 5, now(), v_uid, coalesce(v_admin_name, 'Admin'), now()
+  )
+  on conflict (customer_id, billing_month, billing_cycle) do update
+  set
+    period_start = excluded.period_start,
+    period_end = excluded.period_end,
+    period_label = excluded.period_label,
+    milk_price = excluded.milk_price,
+    total_litres = excluded.total_litres,
+    completed_days = excluded.completed_days,
+    paused_days = excluded.paused_days,
+    missed_days = excluded.missed_days,
+    total_amount = excluded.total_amount,
+    payment_status = 'approved',
+    due_date = excluded.due_date,
+    approved_at = now(),
+    approved_by = v_uid,
+    approved_by_name = coalesce(v_admin_name, 'Admin'),
+    updated_at = now()
+  returning * into v_result;
+
+  return v_result;
+end;
+$$;
+
+-- Server-side RPC: Admin marks an Approved bill as Paid & records receipt atomically
+create or replace function public.mark_bill_paid(
+  p_bill_id uuid,
+  p_payment_method text default 'UPI',
+  p_reference_no text default ''
+)
+returns public.bills
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_role text := private.current_user_role();
+  v_admin_name text;
+  v_bill public.bills%rowtype;
+  v_updated public.bills%rowtype;
+begin
+  if v_uid is null or v_role <> 'ADMIN' then
+    raise exception 'Unauthorized: Only Admin can confirm payments.';
+  end if;
+
+  select coalesce(full_name, email, 'Admin') into v_admin_name
+  from public.profiles where id = v_uid;
+
+  select * into v_bill
+  from public.bills
+  where id = p_bill_id
+  for update;
+
+  if v_bill.id is null then
+    raise exception 'Bill record not found.';
+  end if;
+  if v_bill.payment_status = 'paid' then
+    raise exception 'Duplicate payment blocked: this bill is already marked as Paid.';
+  end if;
+  if v_bill.payment_status <> 'approved' then
+    raise exception 'Bill must be Approved before marking as Paid (current status: %).', v_bill.payment_status;
+  end if;
+  if v_bill.total_amount <= 0 then
+    raise exception 'Cannot record payment for a Rs. 0 bill.';
+  end if;
+
+  update public.bills
+  set
+    payment_status = 'paid',
+    paid_at = now(),
+    paid_by = v_uid,
+    paid_by_name = coalesce(v_admin_name, 'Admin'),
+    updated_at = now()
+  where id = v_bill.id
+  returning * into v_updated;
+
+  insert into public.payments (
+    bill_id, customer_id, amount, payment_method, reference_no, paid_at, recorded_by
+  )
+  values (
+    v_bill.id,
+    v_bill.customer_id,
+    v_bill.total_amount,
+    coalesce(nullif(trim(p_payment_method), ''), 'UPI'),
+    coalesce(nullif(trim(p_reference_no), ''), 'PAY-' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 6)),
+    now(),
+    v_uid
+  );
+
+  return v_updated;
+end;
+$$;
+
+revoke all on function public.approve_period_bill(uuid, date, integer) from public, anon;
+revoke all on function public.mark_bill_paid(uuid, text, text) from public, anon;
+grant execute on function public.approve_period_bill(uuid, date, integer) to authenticated;
+grant execute on function public.mark_bill_paid(uuid, text, text) to authenticated;
 
 -- Table-level privileges for authenticated role (row access is enforced by RLS below)
 grant usage on schema public to anon, authenticated;
