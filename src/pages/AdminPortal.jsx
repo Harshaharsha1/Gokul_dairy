@@ -30,11 +30,20 @@ import AiDairyAssistant from '../components/AiDairyAssistant';
 import { useAuth } from '../context/AuthContext';
 import { dairyService, todayIsoDate } from '../services/dairyService';
 import {
-  calculateCustomerMonthlyBill,
+  BILL_STATUS_LABELS,
+  calculateCustomerPeriodBill,
   extractBillingMonths,
+  getCycleForDate,
 } from '../utils/billingCalculator';
 
 const ADMIN_PAGE_SIZE = 25;
+
+const BILL_STATUS_BADGE = {
+  in_progress: 'bg-slate-100 text-slate-700',
+  pending_approval: 'bg-amber-100 text-amber-800',
+  approved: 'bg-sky-100 text-sky-800',
+  paid: 'bg-green-100 text-green-700',
+};
 
 function PaginationBar({ page, totalPages, totalItems, onPageChange }) {
   if (totalPages <= 1) return null;
@@ -77,15 +86,16 @@ const ADMIN_NAV = [
 ];
 
 export default function AdminPortal() {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
   const today = todayIsoDate();
-  const currentMonthKey = today.slice(0, 7);
-  const [selectedMonthKey, setSelectedMonthKey] = useState(currentMonthKey);
+  const currentPeriod = getCycleForDate(today);
+  const [selectedMonthKey, setSelectedMonthKey] = useState(currentPeriod.monthKey);
+  const [selectedCycle, setSelectedCycle] = useState(currentPeriod.cycle);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -105,33 +115,38 @@ export default function AdminPortal() {
   }, [loadData]);
 
   const availableMonths = useMemo(() => {
-    if (!data) return [currentMonthKey];
-    return extractBillingMonths(data.deliveries, data.bills, currentMonthKey);
-  }, [data, currentMonthKey]);
+    if (!data) return [currentPeriod.monthKey];
+    return extractBillingMonths(data.deliveries, data.bills, currentPeriod.monthKey);
+  }, [data, currentPeriod.monthKey]);
 
-  const computedBillsForSelectedMonth = useMemo(() => {
+  const computedBillsForSelectedPeriod = useMemo(() => {
     if (!data) return [];
     const subByCust = new Map(
       data.subscriptions.map((s) => [s.customer_id, s])
     );
     const storedByCust = new Map(
       data.bills
-        .filter((b) => String(b.billing_month).startsWith(selectedMonthKey))
+        .filter(
+          (b) =>
+            String(b.billing_month).startsWith(selectedMonthKey) &&
+            Number(b.billing_cycle || 1) === Number(selectedCycle)
+        )
         .map((b) => [b.customer_id, b])
     );
 
     return data.customers.map((customer) =>
-      calculateCustomerMonthlyBill({
+      calculateCustomerPeriodBill({
         customer,
         subscription: subByCust.get(customer.id),
         deliveries: data.deliveries,
         pauses: data.pauses,
         monthKey: selectedMonthKey,
+        cycle: selectedCycle,
         milkPrice: data.milkPrice,
         storedBill: storedByCust.get(customer.id) || null,
       })
     );
-  }, [data, selectedMonthKey]);
+  }, [data, selectedMonthKey, selectedCycle]);
 
   return (
     <RoleLayout
@@ -191,7 +206,7 @@ export default function AdminPortal() {
             element={
               <AdminHome
                 data={data}
-                monthlyBills={computedBillsForSelectedMonth}
+                monthlyBills={computedBillsForSelectedPeriod}
                 selectedMonthKey={selectedMonthKey}
               />
             }
@@ -257,10 +272,13 @@ export default function AdminPortal() {
               <AdminBillingPage
                 data={data}
                 adminUserId={user?.id}
+                adminName={profile?.full_name || user?.email || 'Admin'}
                 availableMonths={availableMonths}
                 selectedMonthKey={selectedMonthKey}
                 onMonthChange={setSelectedMonthKey}
-                monthlyBills={computedBillsForSelectedMonth}
+                selectedCycle={selectedCycle}
+                onCycleChange={setSelectedCycle}
+                monthlyBills={computedBillsForSelectedPeriod}
                 onSuccess={setSuccessMsg}
                 onError={setErrorMsg}
                 onReload={loadData}
@@ -390,7 +408,7 @@ function AdminHome({ data, monthlyBills, selectedMonthKey }) {
           tone="amber"
         />
         <StatCard
-          title="Monthly Revenue"
+          title="15-Day Period Revenue"
           value={`₹${totalMonthlyRevenue.toLocaleString('en-IN')}`}
           subtitle={`${totalMilkDelivered.toFixed(1)} L total delivered`}
           icon={IndianRupee}
@@ -399,7 +417,7 @@ function AdminHome({ data, monthlyBills, selectedMonthKey }) {
         <StatCard
           title="Pending Payments"
           value={`₹${pendingPaymentsAmount.toLocaleString('en-IN')}`}
-          subtitle={`${monthlyBills.filter((b) => b.paymentStatus !== 'paid' && b.totalAmount > 0).length} unpaid bills (${selectedMonthKey})`}
+          subtitle={`${monthlyBills.filter((b) => b.paymentStatus !== 'paid' && b.totalAmount > 0).length} unpaid bills (${monthlyBills[0]?.periodLabel || selectedMonthKey})`}
           icon={Receipt}
           tone="amber"
         />
@@ -1455,19 +1473,26 @@ function AdminDeliveriesPage({ data, onSuccess, onError, onReload }) {
 function AdminBillingPage({
   data,
   adminUserId,
+  adminName,
   availableMonths,
   selectedMonthKey,
   onMonthChange,
+  selectedCycle,
+  onCycleChange,
   monthlyBills,
   onSuccess,
   onError,
   onReload,
 }) {
   const [generating, setGenerating] = useState(false);
+  const [approvingId, setApprovingId] = useState(null);
   const [payingId, setPayingId] = useState(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
+
+  const isPeriodReady = monthlyBills.some((b) => b.isPeriodComplete);
+  const periodLabel = monthlyBills[0]?.periodLabel || (selectedCycle === 1 ? 'Day 1–15' : 'Day 16–30/31');
 
   const filteredBills = monthlyBills.filter((b) => {
     if (statusFilter !== 'all' && b.paymentStatus !== statusFilter) return false;
@@ -1487,8 +1512,9 @@ function AdminBillingPage({
     setGenerating(true);
     onError('');
     try {
-      await dairyService.adminGenerateMonthlyBills({
+      await dairyService.adminGeneratePeriodBills({
         monthKey: selectedMonthKey,
+        cycle: selectedCycle,
         customers: data.customers,
         subscriptions: data.subscriptions,
         deliveries: data.deliveries,
@@ -1496,7 +1522,7 @@ function AdminBillingPage({
         existingBills: data.bills,
         milkPrice: data.milkPrice,
       });
-      onSuccess(`Generated & saved monthly bills for ${selectedMonthKey}.`);
+      onSuccess(`Generated & saved 15-day bills for ${selectedMonthKey} (${periodLabel}).`);
       await onReload();
     } catch (err) {
       onError(err.message);
@@ -1505,17 +1531,38 @@ function AdminBillingPage({
     }
   }
 
-  async function handleRecordPayment(bill) {
+  async function handleApproveBill(bill) {
+    setApprovingId(bill.customerId);
+    onError('');
+    try {
+      await dairyService.adminApproveBill({
+        bill,
+        adminUserId,
+        adminName,
+      });
+      onSuccess(
+        `Approved ₹${bill.totalAmount.toLocaleString('en-IN')} bill for ${bill.customerName} (${bill.periodLabel}). You can now Mark as Paid when payment is received.`
+      );
+      await onReload();
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setApprovingId(null);
+    }
+  }
+
+  async function handleMarkAsPaid(bill) {
     setPayingId(bill.customerId);
     onError('');
     try {
-      await dairyService.adminRecordPayment({
+      await dairyService.adminMarkBillAsPaid({
         bill,
         paymentMethod: 'UPI',
         referenceNo: `UPI-${Date.now().toString().slice(-6)}`,
         recordedBy: adminUserId,
+        adminName,
       });
-      onSuccess(`Recorded payment of ₹${bill.totalAmount} for ${bill.customerName}.`);
+      onSuccess(`Marked bill as Paid (₹${bill.totalAmount.toLocaleString('en-IN')}) for ${bill.customerName}.`);
       await onReload();
     } catch (err) {
       onError(err.message);
@@ -1527,25 +1574,35 @@ function AdminBillingPage({
   function exportCsv() {
     const header = [
       'Customer',
-      'Month',
+      'Billing Period',
+      'Period Dates',
       'Completed Days',
       'Paused Days',
       'Missed Days',
       'Total Litres',
       'Milk Price',
       'Total Amount',
-      'Payment Status',
+      'Billing Status',
+      'Approved By',
+      'Approved At',
+      'Paid By',
+      'Paid At',
     ];
     const rows = monthlyBills.map((b) => [
       b.customerName,
-      b.monthLabel,
+      b.periodLabel,
+      `${b.periodStart} to ${b.periodEnd}`,
       b.completedDays,
       b.pausedDays,
       b.missedDays,
       b.totalLitres,
       b.milkPrice,
       b.totalAmount,
-      b.paymentStatus,
+      b.statusLabel,
+      b.approvedByName || '',
+      b.approvedAt || '',
+      b.paidByName || '',
+      b.paidAt || '',
     ]);
     const csv = [header, ...rows]
       .map((r) => r.map((v) => `"${String(v ?? '').replaceAll('"', '""')}"`).join(','))
@@ -1554,7 +1611,7 @@ function AdminBillingPage({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gokula-monthly-bills-${selectedMonthKey}.csv`;
+    a.download = `gokula-bills-${selectedMonthKey}-cycle${selectedCycle}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -1565,10 +1622,10 @@ function AdminBillingPage({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              Monthly Billing &amp; Payments (₹{data.milkPrice}/Litre)
+              15-Day Billing &amp; Payments — {periodLabel} (₹{data.milkPrice}/Litre)
             </h3>
             <p className="text-xs text-slate-500">
-              Total Bill = Total Completed Litres × Milk Price (duplicate bills prevented)
+              Bills are finalized &amp; approvable only after 15 days complete • Paused &amp; missed days excluded
             </p>
           </div>
 
@@ -1595,12 +1652,17 @@ function AdminBillingPage({
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none focus:border-green-500"
             >
               <option value="all">All Status</option>
-              <option value="pending">Pending</option>
-              <option value="paid">Paid</option>
+              <option value="in_progress">{BILL_STATUS_LABELS.in_progress}</option>
+              <option value="pending_approval">{BILL_STATUS_LABELS.pending_approval}</option>
+              <option value="approved">{BILL_STATUS_LABELS.approved}</option>
+              <option value="paid">{BILL_STATUS_LABELS.paid}</option>
             </select>
             <select
               value={selectedMonthKey}
-              onChange={(e) => onMonthChange(e.target.value)}
+              onChange={(e) => {
+                onMonthChange(e.target.value);
+                setPage(1);
+              }}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none focus:border-green-500"
             >
               {availableMonths.map((mk) => (
@@ -1609,13 +1671,29 @@ function AdminBillingPage({
                 </option>
               ))}
             </select>
+            <select
+              value={selectedCycle}
+              onChange={(e) => {
+                onCycleChange(Number(e.target.value));
+                setPage(1);
+              }}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none focus:border-green-500"
+            >
+              <option value={1}>Day 1–15</option>
+              <option value={2}>Day 16–30/31</option>
+            </select>
             <button
               type="button"
-              disabled={generating}
+              disabled={generating || !isPeriodReady}
               onClick={handleGenerateBills}
-              className="rounded-xl bg-green-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-green-800 disabled:opacity-60"
+              title={
+                isPeriodReady
+                  ? 'Generate/sync completed 15-day bills to Supabase'
+                  : 'Available only after 15 days are completed'
+              }
+              className="rounded-xl bg-green-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {generating ? 'Saving Bills...' : 'Save Monthly Bills to DB'}
+              {generating ? 'Saving...' : 'Generate 15-Day Bills'}
             </button>
             <button
               type="button"
@@ -1628,17 +1706,25 @@ function AdminBillingPage({
           </div>
         </div>
 
+        {!isPeriodReady && (
+          <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
+            <Clock className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              Billing Period in Progress ({periodLabel}): Final bill generation and Admin approval are locked until all 15 days are completed.
+            </span>
+          </div>
+        )}
+
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-100 text-xs font-semibold text-slate-400 uppercase">
                 <th className="py-3 pr-4">Customer</th>
-                <th className="py-3 pr-4">Completed Days</th>
-                <th className="py-3 pr-4">Excluded (Paused/Missed)</th>
-                <th className="py-3 pr-4">Litres</th>
-                <th className="py-3 pr-4">Calculation</th>
-                <th className="py-3 pr-4">Amount</th>
-                <th className="py-3 pr-4">Status</th>
+                <th className="py-3 pr-4">Billing Period</th>
+                <th className="py-3 pr-4">Days (Done / Excluded)</th>
+                <th className="py-3 pr-4">Delivered Litres</th>
+                <th className="py-3 pr-4">Total Amount</th>
+                <th className="py-3 pr-4">Billing Status</th>
                 <th className="py-3 text-right">Action</th>
               </tr>
             </thead>
@@ -1648,43 +1734,77 @@ function AdminBillingPage({
                   <td className="py-3 pr-4 font-semibold text-slate-900">
                     {bill.customerName}
                   </td>
-                  <td className="py-3 pr-4">{bill.completedDays} days</td>
-                  <td className="py-3 pr-4 text-xs text-slate-500">
-                    {bill.pausedDays} / {bill.missedDays}
+                  <td className="py-3 pr-4 text-xs">
+                    <p className="font-semibold text-slate-800">{bill.periodLabel}</p>
+                    <p className="text-[11px] text-slate-400">
+                      {bill.periodStart} to {bill.periodEnd}
+                    </p>
+                  </td>
+                  <td className="py-3 pr-4 text-xs">
+                    <p className="font-semibold text-slate-800">{bill.completedDays} days</p>
+                    <p className="text-[11px] text-slate-400">
+                      {bill.pausedDays} paused • {bill.missedDays} missed
+                    </p>
                   </td>
                   <td className="py-3 pr-4 font-semibold">{bill.totalLitres} L</td>
-                  <td className="py-3 pr-4 text-xs font-medium text-green-800">
-                    {bill.formulaText}
-                  </td>
-                  <td className="py-3 pr-4 font-bold">
-                    ₹{bill.totalAmount.toLocaleString('en-IN')}
+                  <td className="py-3 pr-4">
+                    <p className="font-bold text-slate-900">
+                      ₹{bill.totalAmount.toLocaleString('en-IN')}
+                    </p>
+                    <p className="text-[11px] font-medium text-green-800">
+                      {bill.formulaText}
+                    </p>
                   </td>
                   <td className="py-3 pr-4">
                     <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase ${
-                        bill.paymentStatus === 'paid'
-                          ? 'bg-green-100 text-green-700'
-                          : 'bg-amber-100 text-amber-800'
+                      className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        BILL_STATUS_BADGE[bill.paymentStatus] || 'bg-slate-100 text-slate-700'
                       }`}
                     >
-                      {bill.paymentStatus}
+                      {bill.statusLabel}
                     </span>
+                    {bill.approvedAt && (
+                      <p className="mt-1 text-[10px] text-slate-500">
+                        Approved {new Date(bill.approvedAt).toLocaleDateString('en-IN')}
+                        {bill.approvedByName ? ` by ${bill.approvedByName}` : ''}
+                      </p>
+                    )}
+                    {bill.paidAt && (
+                      <p className="text-[10px] font-medium text-green-700">
+                        Paid {new Date(bill.paidAt).toLocaleDateString('en-IN')}
+                        {bill.paidByName ? ` by ${bill.paidByName}` : ''}
+                      </p>
+                    )}
                   </td>
                   <td className="py-3 text-right">
-                    {bill.paymentStatus !== 'paid' && bill.totalAmount > 0 ? (
+                    {!bill.isPeriodComplete ? (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-600">
+                        <Clock className="h-3.5 w-3.5" />
+                        Billing Period in Progress
+                      </span>
+                    ) : bill.canApprove ? (
+                      <button
+                        type="button"
+                        disabled={approvingId === bill.customerId}
+                        onClick={() => handleApproveBill(bill)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {approvingId === bill.customerId ? 'Approving...' : 'Approve Bill'}
+                      </button>
+                    ) : bill.canMarkPaid ? (
                       <button
                         type="button"
                         disabled={payingId === bill.customerId}
-                        onClick={() => handleRecordPayment(bill)}
-                        className="rounded-lg bg-green-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-800 disabled:opacity-60"
+                        onClick={() => handleMarkAsPaid(bill)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-green-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-800 disabled:opacity-60"
                       >
-                        {payingId === bill.customerId
-                          ? 'Recording...'
-                          : 'Mark Paid'}
+                        <IndianRupee className="h-3.5 w-3.5" />
+                        {payingId === bill.customerId ? 'Saving...' : 'Mark as Paid'}
                       </button>
                     ) : (
-                      <span className="text-xs text-slate-500">
-                        {bill.paymentStatus === 'paid' ? 'Paid' : '₹0'}
+                      <span className="text-xs font-semibold text-green-700">
+                        {bill.paymentStatus === 'paid' ? 'Paid ✓' : 'Approved (₹0)'}
                       </span>
                     )}
                   </td>

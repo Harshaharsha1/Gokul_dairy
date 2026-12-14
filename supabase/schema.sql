@@ -145,25 +145,35 @@ create table public.pauses (
 );
 
 -- ============================================================================
--- 9. BILLS (Unique per customer_id + billing_month prevents duplicate bills)
+-- 9. BILLS (15-Day Cycle: Unique per customer_id + billing_month + billing_cycle)
 -- ============================================================================
 create table public.bills (
   id uuid primary key default gen_random_uuid(),
   customer_id uuid not null references public.customers(id) on delete cascade,
   billing_month date not null, -- First day of month, e.g. '2026-12-01'
+  billing_cycle integer not null default 1 check (billing_cycle in (1, 2)),
+  period_start date,
+  period_end date,
+  period_label text not null default '',
   milk_price numeric(10, 2) not null default 56.00 check (milk_price > 0),
   total_litres numeric(10, 2) not null default 0 check (total_litres >= 0),
   completed_days integer not null default 0 check (completed_days >= 0),
   paused_days integer not null default 0 check (paused_days >= 0),
   missed_days integer not null default 0 check (missed_days >= 0),
   total_amount numeric(10, 2) not null default 0 check (total_amount >= 0),
-  payment_status text not null default 'pending'
-    check (payment_status in ('pending', 'partial', 'paid')),
+  payment_status text not null default 'in_progress'
+    check (payment_status in ('in_progress', 'pending_approval', 'approved', 'paid')),
   due_date date,
+  approved_at timestamptz,
+  approved_by uuid references public.profiles(id) on delete set null,
+  approved_by_name text not null default '',
+  paid_at timestamptz,
+  paid_by uuid references public.profiles(id) on delete set null,
+  paid_by_name text not null default '',
   is_demo boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint uq_bills_customer_month unique (customer_id, billing_month)
+  constraint uq_bills_customer_period unique (customer_id, billing_month, billing_cycle)
 );
 
 -- ============================================================================
@@ -196,7 +206,7 @@ create index idx_deliveries_customer_date on public.deliveries(customer_id, deli
 create index idx_deliveries_staff_date on public.deliveries(staff_id, delivery_date);
 create index idx_deliveries_date_status on public.deliveries(delivery_date, status);
 create index idx_pauses_customer_dates on public.pauses(customer_id, start_date, end_date);
-create index idx_bills_customer_month on public.bills(customer_id, billing_month desc);
+create index idx_bills_customer_month on public.bills(customer_id, billing_month desc, billing_cycle);
 create index idx_payments_bill_id on public.payments(bill_id);
 create index idx_payments_customer_id on public.payments(customer_id);
 
@@ -276,6 +286,46 @@ create trigger trg_guard_profile_role
   before insert or update on public.profiles
   for each row
   execute function private.guard_profile_role();
+
+-- Enforce 15-day billing cycle approval and payment lifecycle rules in DB
+create or replace function private.guard_bill_lifecycle()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  ist_today date := (now() at time zone 'Asia/Kolkata')::date;
+  resolved_days integer := coalesce(new.completed_days, 0) + coalesce(new.paused_days, 0) + coalesce(new.missed_days, 0);
+  period_done boolean := (new.period_end is not null and ist_today > new.period_end) or resolved_days >= 15;
+begin
+  if new.payment_status in ('approved', 'paid') and not period_done then
+    raise exception 'Billing period is still in progress: bills can only be approved after 15 days are completed.';
+  end if;
+
+  if tg_op = 'INSERT' and new.payment_status = 'paid' and (select auth.uid()) is not null then
+    raise exception 'A bill must be approved before it can be marked as paid.';
+  end if;
+
+  if tg_op = 'UPDATE' then
+    if old.payment_status in ('approved', 'paid') and new.payment_status = 'approved' and new.approved_at is distinct from old.approved_at then
+      raise exception 'Duplicate approval blocked: this bill is already approved.';
+    end if;
+
+    if new.payment_status = 'paid' and old.payment_status not in ('approved', 'paid') then
+      raise exception 'Bill must be approved before marking as Paid.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_guard_bill_lifecycle on public.bills;
+create trigger trg_guard_bill_lifecycle
+  before insert or update on public.bills
+  for each row
+  execute function private.guard_bill_lifecycle();
 
 -- Table-level privileges for authenticated role (row access is enforced by RLS below)
 grant usage on schema public to anon, authenticated;

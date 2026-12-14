@@ -23,8 +23,8 @@ import StatCard from '../components/StatCard';
 import { useAuth } from '../context/AuthContext';
 import { dairyService, todayIsoDate, addDaysIso } from '../services/dairyService';
 import {
-  calculateCustomerMonthlyBill,
-  extractBillingMonths,
+  calculateCustomerPeriodBill,
+  extractBillingPeriods,
 } from '../utils/billingCalculator';
 
 const CUSTOMER_NAV = [
@@ -60,31 +60,35 @@ export default function CustomerPortal() {
     loadData();
   }, [loadData]);
 
-  const currentMonthKey = todayIsoDate().slice(0, 7);
+  const currentToday = todayIsoDate();
 
   const monthlyBillsComputed = useMemo(() => {
     if (!data?.customer) return [];
-    const months = extractBillingMonths(
+    const periods = extractBillingPeriods(
       data.deliveries,
       data.bills,
-      currentMonthKey
+      currentToday
     );
-    const storedByMonth = new Map(
-      (data.bills || []).map((b) => [String(b.billing_month).slice(0, 7), b])
+    const storedByPeriod = new Map(
+      (data.bills || []).map((b) => [
+        `${String(b.billing_month).slice(0, 7)}-C${Number(b.billing_cycle || 1)}`,
+        b,
+      ])
     );
 
-    return months.map((mk) =>
-      calculateCustomerMonthlyBill({
+    return periods.map((p) =>
+      calculateCustomerPeriodBill({
         customer: data.customer,
         subscription: data.subscription,
         deliveries: data.deliveries,
         pauses: data.pauses,
-        monthKey: mk,
+        monthKey: p.monthKey,
+        cycle: p.cycle,
         milkPrice: data.milkPrice,
-        storedBill: storedByMonth.get(mk) || null,
+        storedBill: storedByPeriod.get(p.key) || null,
       })
     );
-  }, [data, currentMonthKey]);
+  }, [data, currentToday]);
 
   const currentBill = monthlyBillsComputed[0] || null;
   const previousBills = monthlyBillsComputed.slice(1);
@@ -300,10 +304,10 @@ function CustomerHome({ data, currentBill, onSuccess, onError, onReload }) {
           tone="emerald"
         />
         <StatCard
-          title="Running Monthly Bill"
+          title="Running 15-Day Bill"
           value={`₹${(currentBill?.totalAmount ?? 0).toLocaleString('en-IN')}`}
-          subtitle={`${currentBill?.totalLitres ?? 0} L (${currentBill?.completedDays ?? 0} completed)`}
-          badge={currentBill?.paymentStatus || 'pending'}
+          subtitle={`${currentBill?.periodLabel || 'Day 1–15'} • ${currentBill?.totalLitres ?? 0} L (${currentBill?.completedDays ?? 0} days)`}
+          badge={currentBill?.statusLabel || 'In Progress'}
           icon={Receipt}
           tone="sky"
         />
@@ -871,22 +875,28 @@ function CustomerHistoryPage({ deliveries }) {
 function CustomerBillsPage({ customerName, currentBill, previousBills, deliveries = [], payments }) {
   function downloadStatementCsv(bill) {
     if (!bill) return;
-    const monthRows = deliveries
-      .filter((d) => d.delivery_date?.startsWith(bill.monthKey))
+    const periodRows = deliveries
+      .filter(
+        (d) =>
+          d.delivery_date &&
+          d.delivery_date >= bill.periodStart &&
+          d.delivery_date <= bill.periodEnd
+      )
       .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date));
     const lines = [
       ['Household', customerName],
-      ['Billing Month', bill.monthLabel],
+      ['Billing Period', bill.monthLabel],
+      ['Period Dates', `${bill.periodStart} to ${bill.periodEnd}`],
       ['Milk Price (INR/L)', bill.milkPrice],
       ['Completed Days', bill.completedDays],
       ['Excluded Paused Days', bill.pausedDays],
       ['Excluded Missed Days', bill.missedDays],
       ['Total Completed Litres', bill.totalLitres],
       ['Total Bill (INR)', bill.totalAmount],
-      ['Payment Status', bill.paymentStatus],
+      ['Billing Status', bill.statusLabel || bill.paymentStatus],
       [],
       ['Date', 'Status', 'Litres', 'Charge (INR)'],
-      ...monthRows.map((d) => [
+      ...periodRows.map((d) => [
         d.delivery_date,
         d.status,
         d.status === 'completed' ? d.quantity : 0,
@@ -898,10 +908,19 @@ function CustomerBillsPage({ customerName, currentBill, previousBills, deliverie
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gokula-bill-${bill.monthKey}.csv`;
+    a.download = `gokula-bill-${bill.monthKey}-cycle${bill.cycle}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
+
+  const getStatusClass = (st) =>
+    st === 'paid'
+      ? 'bg-green-100 text-green-700'
+      : st === 'approved'
+        ? 'bg-sky-100 text-sky-800'
+        : st === 'pending_approval'
+          ? 'bg-amber-100 text-amber-800'
+          : 'bg-slate-100 text-slate-700';
 
   return (
     <div className="space-y-6">
@@ -910,10 +929,10 @@ function CustomerBillsPage({ customerName, currentBill, previousBills, deliverie
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Current Month Running Bill — {currentBill.monthLabel}
+                Current 15-Day Running Bill — {currentBill.monthLabel}
               </h3>
               <p className="text-xs text-slate-500">
-                Due date: {currentBill.dueDate}
+                Period: {currentBill.periodStart} to {currentBill.periodEnd} • Due date: {currentBill.dueDate}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -926,13 +945,9 @@ function CustomerBillsPage({ customerName, currentBill, previousBills, deliverie
                 Download Statement
               </button>
               <span
-                className={`rounded-full px-3 py-1 text-xs font-bold uppercase ${
-                  currentBill.paymentStatus === 'paid'
-                    ? 'bg-green-100 text-green-700'
-                    : 'bg-amber-100 text-amber-800'
-                }`}
+                className={`rounded-full px-3 py-1 text-xs font-bold ${getStatusClass(currentBill.paymentStatus)}`}
               >
-                {currentBill.paymentStatus}
+                {currentBill.statusLabel || currentBill.paymentStatus}
               </span>
             </div>
           </div>
@@ -976,23 +991,23 @@ function CustomerBillsPage({ customerName, currentBill, previousBills, deliverie
 
       <div className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs">
         <h3 className="text-base font-bold text-slate-900">
-          Previous Monthly Bills
+          Previous 15-Day Billing Periods
         </h3>
         {previousBills.length === 0 ? (
           <p className="mt-4 text-sm text-slate-500">
-            No previous monthly bills recorded yet.
+            No previous 15-day bills recorded yet.
           </p>
         ) : (
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-xs font-semibold text-slate-400 uppercase">
-                  <th className="py-3 pr-4">Month</th>
+                  <th className="py-3 pr-4">Billing Period</th>
                   <th className="py-3 pr-4">Completed Days</th>
                   <th className="py-3 pr-4">Total Litres</th>
                   <th className="py-3 pr-4">Calculation</th>
                   <th className="py-3 pr-4">Amount</th>
-                  <th className="py-3">Payment Status</th>
+                  <th className="py-3">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1013,13 +1028,9 @@ function CustomerBillsPage({ customerName, currentBill, previousBills, deliverie
                     </td>
                     <td className="py-3">
                       <span
-                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase ${
-                          b.paymentStatus === 'paid'
-                            ? 'bg-green-100 text-green-700'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
+                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${getStatusClass(b.paymentStatus)}`}
                       >
-                        {b.paymentStatus}
+                        {b.statusLabel || b.paymentStatus}
                       </span>
                     </td>
                   </tr>

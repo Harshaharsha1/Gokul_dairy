@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabaseClient.js';
 import {
   DEFAULT_MILK_PRICE,
-  calculateCustomerMonthlyBill,
+  calculateCustomerPeriodBill,
   extractBillingMonths,
 } from '../utils/billingCalculator.js';
 
@@ -626,8 +626,9 @@ export const dairyService = {
     if (error) throw new Error(error.message);
   },
 
-  async adminGenerateMonthlyBills({
+  async adminGeneratePeriodBills({
     monthKey,
+    cycle = 1,
     customers,
     subscriptions,
     deliveries,
@@ -636,86 +637,201 @@ export const dairyService = {
     milkPrice,
   }) {
     assertSupabase();
+    const billingCycle = Number(cycle) === 2 ? 2 : 1;
     const subByCust = new Map(subscriptions.map((s) => [s.customer_id, s]));
     const billByCust = new Map(
       existingBills
-        .filter((b) => String(b.billing_month).startsWith(monthKey))
+        .filter(
+          (b) =>
+            String(b.billing_month).startsWith(monthKey) &&
+            Number(b.billing_cycle || 1) === billingCycle
+        )
         .map((b) => [b.customer_id, b])
     );
 
-    const upsertRows = customers.map((customer) => {
-      const stored = billByCust.get(customer.id);
-      const calc = calculateCustomerMonthlyBill({
+    const calcs = customers.map((customer) =>
+      calculateCustomerPeriodBill({
         customer,
         subscription: subByCust.get(customer.id),
         deliveries,
         pauses,
         monthKey,
+        cycle: billingCycle,
         milkPrice,
-        storedBill: stored,
-      });
+        storedBill: billByCust.get(customer.id) || null,
+      })
+    );
+
+    const completedCalcs = calcs.filter((c) => c.isPeriodComplete);
+    if (completedCalcs.length === 0) {
+      throw new Error(
+        'Billing period is still in progress. Final bills can only be generated after 15 days are completed.'
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const upsertRows = completedCalcs.map((calc) => {
+      const stored = billByCust.get(calc.customerId);
+      const preservedStatus =
+        stored?.payment_status === 'paid' || stored?.payment_status === 'approved'
+          ? stored.payment_status
+          : 'pending_approval';
 
       return {
-        customer_id: customer.id,
+        customer_id: calc.customerId,
         billing_month: calc.billingMonthDate,
+        billing_cycle: calc.cycle,
+        period_start: calc.periodStart,
+        period_end: calc.periodEnd,
+        period_label: calc.periodLabel,
         milk_price: calc.milkPrice,
         total_litres: calc.totalLitres,
         completed_days: calc.completedDays,
         paused_days: calc.pausedDays,
         missed_days: calc.missedDays,
         total_amount: calc.totalAmount,
-        payment_status: stored?.payment_status || 'pending',
+        payment_status: preservedStatus,
         due_date: calc.dueDate,
-        updated_at: new Date().toISOString(),
+        approved_at: stored?.approved_at || null,
+        approved_by: stored?.approved_by || null,
+        approved_by_name: stored?.approved_by_name || '',
+        paid_at: stored?.paid_at || null,
+        paid_by: stored?.paid_by || null,
+        paid_by_name: stored?.paid_by_name || '',
+        updated_at: nowIso,
       };
     });
 
-    if (upsertRows.length === 0) return;
     const { error } = await supabase
       .from('bills')
-      .upsert(upsertRows, { onConflict: 'customer_id,billing_month' });
+      .upsert(upsertRows, { onConflict: 'customer_id,billing_month,billing_cycle' });
     if (error) throw new Error(error.message);
   },
 
-  async adminRecordPayment({ bill, paymentMethod, referenceNo, recordedBy }) {
+  async adminApproveBill({ bill, adminUserId, adminName }) {
     assertSupabase();
-    if (!bill || bill.totalAmount <= 0) {
+    if (!bill) throw new Error('Bill record is required.');
+    if (!bill.isPeriodComplete) {
+      throw new Error(
+        'Cannot approve bill before the 15-day billing period is completed.'
+      );
+    }
+    if (bill.paymentStatus === 'approved' || bill.paymentStatus === 'paid') {
+      throw new Error('This bill has already been approved.');
+    }
+
+    // Double-check DB state to prevent duplicate approvals across tabs
+    const { data: existing, error: fetchErr } = await supabase
+      .from('bills')
+      .select('id, payment_status')
+      .eq('customer_id', bill.customerId)
+      .eq('billing_month', bill.billingMonthDate)
+      .eq('billing_cycle', bill.cycle)
+      .maybeSingle();
+    if (fetchErr) throw new Error(fetchErr.message);
+    if (existing && ['approved', 'paid'].includes(existing.payment_status)) {
+      throw new Error('Duplicate approval blocked: this bill is already approved.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const { error } = await supabase.from('bills').upsert(
+      {
+        customer_id: bill.customerId,
+        billing_month: bill.billingMonthDate,
+        billing_cycle: bill.cycle,
+        period_start: bill.periodStart,
+        period_end: bill.periodEnd,
+        period_label: bill.periodLabel,
+        milk_price: bill.milkPrice,
+        total_litres: bill.totalLitres,
+        completed_days: bill.completedDays,
+        paused_days: bill.pausedDays,
+        missed_days: bill.missedDays,
+        total_amount: bill.totalAmount,
+        payment_status: 'approved',
+        due_date: bill.dueDate,
+        approved_at: nowIso,
+        approved_by: adminUserId || null,
+        approved_by_name: adminName || 'Admin',
+        updated_at: nowIso,
+      },
+      { onConflict: 'customer_id,billing_month,billing_cycle' }
+    );
+    if (error) throw new Error(error.message);
+  },
+
+  async adminMarkBillAsPaid({
+    bill,
+    paymentMethod,
+    referenceNo,
+    recordedBy,
+    adminName,
+  }) {
+    assertSupabase();
+    if (!bill) throw new Error('Bill record is required.');
+    if (!bill.isPeriodComplete) {
+      throw new Error(
+        'Cannot mark payment before the 15-day billing period is completed.'
+      );
+    }
+    if (bill.paymentStatus === 'paid') {
+      throw new Error('This bill is already marked as Paid.');
+    }
+    if (bill.paymentStatus !== 'approved') {
+      throw new Error('Bill must be approved first before marking as Paid.');
+    }
+    if (bill.totalAmount <= 0) {
       throw new Error('Cannot record payment for a ₹0 bill.');
     }
 
-    // Ensure bill exists in bills table first (prevents duplicate billing via unique constraint)
-    const { data: persistedBill, error: billErr } = await supabase
+    const { data: existing, error: fetchErr } = await supabase
       .from('bills')
-      .upsert(
-        {
-          customer_id: bill.customerId,
-          billing_month: bill.billingMonthDate,
-          milk_price: bill.milkPrice,
-          total_litres: bill.totalLitres,
-          completed_days: bill.completedDays,
-          paused_days: bill.pausedDays,
-          missed_days: bill.missedDays,
-          total_amount: bill.totalAmount,
-          payment_status: 'paid',
-          due_date: bill.dueDate,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'customer_id,billing_month' }
-      )
-      .select('id')
-      .single();
+      .select('id, payment_status')
+      .eq('customer_id', bill.customerId)
+      .eq('billing_month', bill.billingMonthDate)
+      .eq('billing_cycle', bill.cycle)
+      .maybeSingle();
+    if (fetchErr) throw new Error(fetchErr.message);
+    if (!existing || existing.payment_status !== 'approved') {
+      throw new Error(
+        existing?.payment_status === 'paid'
+          ? 'This bill is already marked as Paid.'
+          : 'Bill must be approved in the database before marking as Paid.'
+      );
+    }
 
-    if (billErr) throw new Error(billErr.message);
+    const nowIso = new Date().toISOString();
+    const { error: updErr } = await supabase
+      .from('bills')
+      .update({
+        payment_status: 'paid',
+        paid_at: nowIso,
+        paid_by: recordedBy || null,
+        paid_by_name: adminName || 'Admin',
+        updated_at: nowIso,
+      })
+      .eq('id', existing.id)
+      .eq('payment_status', 'approved');
+    if (updErr) throw new Error(updErr.message);
 
     const { error: payErr } = await supabase.from('payments').insert({
-      bill_id: persistedBill.id,
+      bill_id: existing.id,
       customer_id: bill.customerId,
       amount: bill.totalAmount,
       payment_method: paymentMethod || 'UPI',
       reference_no: referenceNo?.trim() || '',
+      paid_at: nowIso,
       recorded_by: recordedBy || null,
     });
     if (payErr) throw new Error(payErr.message);
+  },
+
+  async adminGenerateMonthlyBills(params) {
+    return this.adminGeneratePeriodBills(params);
+  },
+
+  async adminRecordPayment(params) {
+    return this.adminMarkBillAsPaid(params);
   },
 
   async adminUpdateMilkPrice(newPrice) {

@@ -200,33 +200,80 @@ cross join generate_series(
 where c.is_demo = true
 on conflict (customer_id, delivery_date) do nothing;
 
--- 8. Previous Month Billing Records & Sample Payments (computed from completed deliveries)
+-- 8. Previous Month 15-Day Billing Records (Day 1-15 & Day 16-30) & Sample Payments
 insert into public.bills (
-  customer_id, billing_month, milk_price, total_litres,
-  completed_days, paused_days, missed_days, total_amount,
-  payment_status, due_date, is_demo
+  customer_id, billing_month, billing_cycle, period_start, period_end, period_label,
+  milk_price, total_litres, completed_days, paused_days, missed_days, total_amount,
+  payment_status, due_date, approved_at, approved_by_name, paid_at, paid_by_name, is_demo
 )
 select
   c.id,
   (date_trunc('month', current_date) - interval '1 month')::date,
+  cyc.billing_cycle,
+  case
+    when cyc.billing_cycle = 1 then (date_trunc('month', current_date) - interval '1 month')::date
+    else ((date_trunc('month', current_date) - interval '1 month')::date + 15)
+  end,
+  case
+    when cyc.billing_cycle = 1 then ((date_trunc('month', current_date) - interval '1 month')::date + 14)
+    else (date_trunc('month', current_date)::date - 1)
+  end,
+  case
+    when cyc.billing_cycle = 1 then 'Day 1–15'
+    else 'Day 16–' || extract(day from (date_trunc('month', current_date)::date - 1))::integer::text
+  end,
   56.00,
   coalesce(sum(case when d.status = 'completed' then d.quantity else 0 end), 0),
   count(*) filter (where d.status = 'completed'),
   count(*) filter (where d.status = 'paused'),
   count(*) filter (where d.status = 'not_delivered'),
   coalesce(sum(case when d.status = 'completed' then d.quantity * d.unit_price else 0 end), 0),
-  case when c.name in ('Sharma', 'Rao', 'Iyer', 'Bhat') then 'paid' else 'pending' end,
+  case
+    when cyc.billing_cycle = 1 and c.name in ('Sharma', 'Rao') then 'paid'
+    when cyc.billing_cycle = 1 and c.name in ('Iyer', 'Khan') then 'approved'
+    else 'pending_approval'
+  end,
   (date_trunc('month', current_date)::date + 4),
+  case
+    when cyc.billing_cycle = 1 and c.name in ('Sharma', 'Rao', 'Iyer', 'Khan') then now() - interval '25 days'
+    else null
+  end,
+  case
+    when cyc.billing_cycle = 1 and c.name in ('Sharma', 'Rao', 'Iyer', 'Khan') then 'Dairy Admin'
+    else ''
+  end,
+  case
+    when cyc.billing_cycle = 1 and c.name in ('Sharma', 'Rao') then now() - interval '24 days'
+    else null
+  end,
+  case
+    when cyc.billing_cycle = 1 and c.name in ('Sharma', 'Rao') then 'Dairy Admin'
+    else ''
+  end,
   true
 from public.customers c
+cross join (values (1), (2)) as cyc(billing_cycle)
 left join public.deliveries d
   on d.customer_id = c.id
-  and d.delivery_date >= (date_trunc('month', current_date) - interval '1 month')::date
-  and d.delivery_date < date_trunc('month', current_date)::date
+  and d.delivery_date >= (
+    case
+      when cyc.billing_cycle = 1 then (date_trunc('month', current_date) - interval '1 month')::date
+      else ((date_trunc('month', current_date) - interval '1 month')::date + 15)
+    end
+  )
+  and d.delivery_date <= (
+    case
+      when cyc.billing_cycle = 1 then ((date_trunc('month', current_date) - interval '1 month')::date + 14)
+      else (date_trunc('month', current_date)::date - 1)
+    end
+  )
 where c.is_demo = true
-group by c.id, c.name
-on conflict (customer_id, billing_month) do update
+group by c.id, c.name, cyc.billing_cycle
+on conflict (customer_id, billing_month, billing_cycle) do update
 set
+  period_start = excluded.period_start,
+  period_end = excluded.period_end,
+  period_label = excluded.period_label,
   total_litres = excluded.total_litres,
   completed_days = excluded.completed_days,
   paused_days = excluded.paused_days,
