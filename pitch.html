@@ -176,9 +176,12 @@
   .divider{width:100%;height:1px;background:rgba(255,255,255,.08);margin:16px 0;}
 
   /* print */
+  @page{size:1280px 720px;margin:0;}
   @media print{
-    body{background:#fff;}
-    .slide{margin:0;box-shadow:none;page-break-after:always;}
+    *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    html,body{width:1280px;background:#0f1923;margin:0;padding:0;}
+    .slide{width:1280px;height:720px;margin:0;box-shadow:none;page-break-after:always;break-after:page;}
+    .slide:last-child{page-break-after:auto;break-after:auto;}
   }
 </style>
 </head>
@@ -462,6 +465,7 @@
           <div style="font-size:11px;color:rgba(255,255,255,.7);line-height:1.6;">
             Smart Deliveries.<br/>Accurate Billing.<br/>Better Customer Experience.
           </div>
+          <div style="margin-top:6px;font-size:10px;font-weight:700;color:#38bdf8;">Live: https://gokul-dairy.vercel.app</div>
         </div>
 
       </div>

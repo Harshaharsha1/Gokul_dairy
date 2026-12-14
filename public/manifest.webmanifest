@@ -1,0 +1,9 @@
+{
+  "name": "Gokula Fresh Dairy — Smart Milk Delivery & Billing",
+  "short_name": "Gokula Dairy",
+  "description": "Smart morning milk delivery tracking, pause management, and automated monthly billing.",
+  "start_url": "/login",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#15803d"
+}

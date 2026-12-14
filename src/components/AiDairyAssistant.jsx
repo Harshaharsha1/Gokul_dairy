@@ -8,6 +8,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { askAiDairyAssistant } from '../services/aiAssistantService';
+import { todayIsoDate } from '../services/dairyService';
 
 const SUGGESTED_QUESTIONS = [
   'Which customers have paused deliveries?',
@@ -64,7 +65,7 @@ export default function AiDairyAssistant({
     status: p.status,
   }));
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIsoDate();
   const custById = new Map(customers.map((c) => [c.id, c]));
   const todaysDeliveries = deliveries
     .filter((d) => d.delivery_date === today)

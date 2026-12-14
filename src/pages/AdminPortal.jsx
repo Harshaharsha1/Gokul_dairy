@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -22,6 +22,7 @@ import {
   X,
   Clock,
   PlayCircle,
+  Search,
 } from 'lucide-react';
 import RoleLayout from '../components/RoleLayout';
 import StatCard from '../components/StatCard';
@@ -32,6 +33,37 @@ import {
   calculateCustomerMonthlyBill,
   extractBillingMonths,
 } from '../utils/billingCalculator';
+
+const ADMIN_PAGE_SIZE = 25;
+
+function PaginationBar({ page, totalPages, totalItems, onPageChange }) {
+  if (totalPages <= 1) return null;
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
+      <span>
+        Page <strong>{page}</strong> of <strong>{totalPages}</strong> ({totalItems} records)
+      </span>
+      <div className="flex gap-1.5">
+        <button
+          type="button"
+          disabled={page <= 1}
+          onClick={() => onPageChange(page - 1)}
+          className="rounded-lg border border-slate-200 px-3 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40"
+        >
+          Previous
+        </button>
+        <button
+          type="button"
+          disabled={page >= totalPages}
+          onClick={() => onPageChange(page + 1)}
+          className="rounded-lg border border-slate-200 px-3 py-1 font-semibold hover:bg-slate-50 disabled:opacity-40"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}
 
 const ADMIN_NAV = [
   { to: '/admin', label: 'Admin Home', icon: LayoutDashboard, end: true },
@@ -284,6 +316,11 @@ function AdminHome({ data, monthlyBills, selectedMonthKey }) {
     .filter((b) => b.paymentStatus !== 'paid')
     .reduce((sum, b) => sum + b.totalAmount, 0);
 
+  const assignedCustomerIds = new Set(data.assignments.map((a) => a.customer_id));
+  const unassignedCount = data.customers.filter(
+    (c) => c.is_active && !assignedCustomerIds.has(c.id)
+  ).length;
+
   // Daily chart series aggregated from actual deliveries
   const dailySeries = useMemo(() => {
     const map = new Map();
@@ -327,7 +364,7 @@ function AdminHome({ data, monthlyBills, selectedMonthKey }) {
         <StatCard
           title="Active Subscriptions"
           value={activeSubs}
-          subtitle={`Rate: â‚¹${data.milkPrice}/L`}
+          subtitle={`Rate: ₹${data.milkPrice}/L`}
           icon={Droplets}
           tone="emerald"
         />
@@ -354,19 +391,27 @@ function AdminHome({ data, monthlyBills, selectedMonthKey }) {
         />
         <StatCard
           title="Monthly Revenue"
-          value={`â‚¹${totalMonthlyRevenue.toLocaleString('en-IN')}`}
+          value={`₹${totalMonthlyRevenue.toLocaleString('en-IN')}`}
           subtitle={`${totalMilkDelivered.toFixed(1)} L total delivered`}
           icon={IndianRupee}
           tone="emerald"
         />
         <StatCard
           title="Pending Payments"
-          value={`â‚¹${pendingPaymentsAmount.toLocaleString('en-IN')}`}
+          value={`₹${pendingPaymentsAmount.toLocaleString('en-IN')}`}
           subtitle={`${monthlyBills.filter((b) => b.paymentStatus !== 'paid' && b.totalAmount > 0).length} unpaid bills (${selectedMonthKey})`}
           icon={Receipt}
           tone="amber"
         />
       </div>
+
+      {unassignedCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+          <span>
+            {unassignedCount} active household(s) are not yet assigned to a delivery staff route. Visit Staff Assignments or Customers to assign them.
+          </span>
+        </div>
+      )}
 
       {/* Analytics Charts: Daily Litres & Daily Revenue */}
       <div className="grid gap-6 lg:grid-cols-2">
@@ -412,7 +457,7 @@ function AdminHome({ data, monthlyBills, selectedMonthKey }) {
             Daily Revenue Analytics (INR)
           </h3>
           <p className="text-xs text-slate-500">
-            Completed litres Ã— â‚¹{data.milkPrice}/L per day
+            Completed litres × ₹{data.milkPrice}/L per day
           </p>
           {dailySeries.length === 0 ? (
             <p className="mt-6 text-sm text-slate-500">
@@ -425,13 +470,13 @@ function AdminHome({ data, monthlyBills, selectedMonthKey }) {
                 return (
                   <div key={pt.date} className="flex flex-1 flex-col items-center gap-1.5">
                     <span className="text-[11px] font-bold text-slate-700">
-                      â‚¹{Math.round(pt.revenue)}
+                      ₹{Math.round(pt.revenue)}
                     </span>
                     <div className="flex h-32 w-full max-w-10 items-end rounded-t-xl bg-slate-100">
                       <div
                         className="w-full rounded-t-xl bg-green-500 transition-all"
                         style={{ height: `${pct}%` }}
-                        title={`${pt.date}: â‚¹${pt.revenue}`}
+                        title={`${pt.date}: ₹${pt.revenue}`}
                       />
                     </div>
                     <span className="text-[10px] text-slate-500">
@@ -463,6 +508,9 @@ function AdminCustomersPage({ data, onSuccess, onError, onReload }) {
   const [showModal, setShowModal] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [page, setPage] = useState(1);
   const [form, setForm] = useState({
     name: '',
     email: '',
@@ -477,6 +525,29 @@ function AdminCustomersPage({ data, onSuccess, onError, onReload }) {
   const subByCust = new Map(data.subscriptions.map((s) => [s.customer_id, s]));
   const assignByCust = new Map(data.assignments.map((a) => [a.customer_id, a]));
   const staffById = new Map(data.deliveryStaff.map((s) => [s.id, s]));
+
+  const filteredCustomers = data.customers.filter((c) => {
+    const isAssigned = assignByCust.has(c.id);
+    if (statusFilter === 'active' && !c.is_active) return false;
+    if (statusFilter === 'inactive' && c.is_active) return false;
+    if (statusFilter === 'unassigned' && (!c.is_active || isAssigned)) return false;
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        c.address.toLowerCase().includes(q) ||
+        c.route_name.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+  const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / ADMIN_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedCustomers = filteredCustomers.slice(
+    (safePage - 1) * ADMIN_PAGE_SIZE,
+    safePage * ADMIN_PAGE_SIZE
+  );
 
   function openAdd() {
     setEditingCustomer(null);
@@ -548,20 +619,48 @@ function AdminCustomersPage({ data, onSuccess, onError, onReload }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-bold text-slate-900">
-            Customers ({data.customers.length})
+            Customers ({filteredCustomers.length} of {data.customers.length})
           </h3>
           <p className="text-xs text-slate-500">
-            Add, edit, or deactivate household accounts
+            Add, edit, search, or deactivate household accounts
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openAdd}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-green-700 px-4 py-2 text-xs font-semibold text-white hover:bg-green-800"
-        >
-          <Plus className="h-4 w-4" />
-          Add Customer
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search name, route..."
+              className="rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs outline-none focus:border-green-500 focus:bg-white"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none focus:border-green-500"
+          >
+            <option value="all">All</option>
+            <option value="active">Active</option>
+            <option value="unassigned">Unassigned Route</option>
+            <option value="inactive">Deactivated</option>
+          </select>
+          <button
+            type="button"
+            onClick={openAdd}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-green-700 px-4 py-2 text-xs font-semibold text-white hover:bg-green-800"
+          >
+            <Plus className="h-4 w-4" />
+            Add Customer
+          </button>
+        </div>
       </div>
 
       <div className="mt-4 overflow-x-auto">
@@ -577,7 +676,7 @@ function AdminCustomersPage({ data, onSuccess, onError, onReload }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {data.customers.map((c) => {
+            {pagedCustomers.map((c) => {
               const sub = subByCust.get(c.id);
               const assign = assignByCust.get(c.id);
               const staff = assign ? staffById.get(assign.staff_id) : null;
@@ -638,6 +737,13 @@ function AdminCustomersPage({ data, onSuccess, onError, onReload }) {
           </tbody>
         </table>
       </div>
+
+      <PaginationBar
+        page={safePage}
+        totalPages={totalPages}
+        totalItems={filteredCustomers.length}
+        onPageChange={setPage}
+      />
 
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
@@ -868,7 +974,7 @@ function AdminStaffPage({ data, onSuccess, onError, onReload }) {
                       {s.full_name}
                     </p>
                     <p className="text-xs text-slate-500">
-                      {s.email} â€¢ {s.phone}
+                      {s.email} • {s.phone}
                     </p>
                   </td>
                   <td className="py-3 pr-4 text-xs text-slate-600">
@@ -899,6 +1005,13 @@ function AdminStaffPage({ data, onSuccess, onError, onReload }) {
             </tbody>
           </table>
         </div>
+
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={filteredBills.length}
+          onPageChange={setPage}
+        />
       </div>
     </div>
   );
@@ -940,7 +1053,7 @@ function AdminAssignmentsPage({ data, onSuccess, onError, onReload }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {data.customers.map((c) => {
+            {pagedCustomers.map((c) => {
               const currentStaffId = assignByCust.get(c.id)?.staff_id || '';
               return (
                 <tr key={c.id}>
@@ -973,6 +1086,13 @@ function AdminAssignmentsPage({ data, onSuccess, onError, onReload }) {
           </tbody>
         </table>
       </div>
+
+      <PaginationBar
+        page={safePage}
+        totalPages={totalPages}
+        totalItems={filteredCustomers.length}
+        onPageChange={setPage}
+      />
     </div>
   );
 }
@@ -1067,7 +1187,7 @@ function AdminSubscriptionsPage({ data, onSuccess, onError, onReload }) {
                       </button>
                     </div>
                   </td>
-                  <td className="py-3 pr-4">â‚¹{s.milk_price}</td>
+                  <td className="py-3 pr-4">₹{s.milk_price}</td>
                   <td className="py-3 pr-4">
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase ${
@@ -1107,6 +1227,13 @@ function AdminSubscriptionsPage({ data, onSuccess, onError, onReload }) {
             </tbody>
           </table>
         </div>
+
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={filteredBills.length}
+          onPageChange={setPage}
+        />
       </div>
 
       <div className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs">
@@ -1263,6 +1390,13 @@ function AdminDeliveriesPage({ data, onSuccess, onError, onReload }) {
           </tbody>
         </table>
       </div>
+
+      <PaginationBar
+        page={safePage}
+        totalPages={totalPages}
+        totalItems={filteredCustomers.length}
+        onPageChange={setPage}
+      />
     </div>
   );
 }
@@ -1280,6 +1414,23 @@ function AdminBillingPage({
 }) {
   const [generating, setGenerating] = useState(false);
   const [payingId, setPayingId] = useState(null);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [page, setPage] = useState(1);
+
+  const filteredBills = monthlyBills.filter((b) => {
+    if (statusFilter !== 'all' && b.paymentStatus !== statusFilter) return false;
+    if (search.trim()) {
+      return b.customerName.toLowerCase().includes(search.trim().toLowerCase());
+    }
+    return true;
+  });
+  const totalPages = Math.max(1, Math.ceil(filteredBills.length / ADMIN_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedBills = filteredBills.slice(
+    (safePage - 1) * ADMIN_PAGE_SIZE,
+    safePage * ADMIN_PAGE_SIZE
+  );
 
   async function handleGenerateBills() {
     setGenerating(true);
@@ -1313,7 +1464,7 @@ function AdminBillingPage({
         referenceNo: `UPI-${Date.now().toString().slice(-6)}`,
         recordedBy: adminUserId,
       });
-      onSuccess(`Recorded payment of â‚¹${bill.totalAmount} for ${bill.customerName}.`);
+      onSuccess(`Recorded payment of ₹${bill.totalAmount} for ${bill.customerName}.`);
       await onReload();
     } catch (err) {
       onError(err.message);
@@ -1345,7 +1496,9 @@ function AdminBillingPage({
       b.totalAmount,
       b.paymentStatus,
     ]);
-    const csv = [header, ...rows].map((r) => r.join(',')).join('\n');
+    const csv = [header, ...rows]
+      .map((r) => r.map((v) => `"${String(v ?? '').replaceAll('"', '""')}"`).join(','))
+      .join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1361,14 +1514,39 @@ function AdminBillingPage({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              Monthly Billing &amp; Payments (â‚¹{data.milkPrice}/Litre)
+              Monthly Billing &amp; Payments (₹{data.milkPrice}/Litre)
             </h3>
             <p className="text-xs text-slate-500">
-              Total Bill = Total Completed Litres Ã— Milk Price (duplicate bills prevented)
+              Total Bill = Total Completed Litres × Milk Price (duplicate bills prevented)
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search customer..."
+                className="rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs outline-none focus:border-green-500 focus:bg-white"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none focus:border-green-500"
+            >
+              <option value="all">All Status</option>
+              <option value="pending">Pending</option>
+              <option value="paid">Paid</option>
+            </select>
             <select
               value={selectedMonthKey}
               onChange={(e) => onMonthChange(e.target.value)}
@@ -1414,7 +1592,7 @@ function AdminBillingPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {monthlyBills.map((bill) => (
+              {pagedBills.map((bill) => (
                 <tr key={bill.id}>
                   <td className="py-3 pr-4 font-semibold text-slate-900">
                     {bill.customerName}
@@ -1428,7 +1606,7 @@ function AdminBillingPage({
                     {bill.formulaText}
                   </td>
                   <td className="py-3 pr-4 font-bold">
-                    â‚¹{bill.totalAmount.toLocaleString('en-IN')}
+                    ₹{bill.totalAmount.toLocaleString('en-IN')}
                   </td>
                   <td className="py-3 pr-4">
                     <span
@@ -1455,7 +1633,7 @@ function AdminBillingPage({
                       </button>
                     ) : (
                       <span className="text-xs text-slate-500">
-                        {bill.paymentStatus === 'paid' ? 'Paid' : 'â‚¹0'}
+                        {bill.paymentStatus === 'paid' ? 'Paid' : '₹0'}
                       </span>
                     )}
                   </td>
@@ -1464,6 +1642,13 @@ function AdminBillingPage({
             </tbody>
           </table>
         </div>
+
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={filteredBills.length}
+          onPageChange={setPage}
+        />
       </div>
 
       {/* Recorded Payments History */}
@@ -1501,13 +1686,13 @@ function AdminBillingPage({
                       {p.payment_method}
                     </td>
                     <td className="py-2.5 pr-4 font-mono text-xs text-slate-500">
-                      {p.reference_no || 'â€”'}
+                      {p.reference_no || '—'}
                     </td>
                     <td className="py-2.5 pr-4 text-xs text-slate-500">
                       {new Date(p.paid_at).toLocaleDateString('en-IN')}
                     </td>
                     <td className="py-2.5 font-bold text-green-700">
-                      â‚¹{Number(p.amount).toLocaleString('en-IN')}
+                      ₹{Number(p.amount).toLocaleString('en-IN')}
                     </td>
                   </tr>
                 ))}
@@ -1530,7 +1715,7 @@ function AdminSettingsPage({ milkPrice, onSuccess, onError, onReload }) {
     onError('');
     try {
       await dairyService.adminUpdateMilkPrice(priceInput);
-      onSuccess(`Updated milk price to â‚¹${priceInput} per litre.`);
+      onSuccess(`Updated milk price to ₹${priceInput} per litre.`);
       await onReload();
     } catch (err) {
       onError(err.message);
@@ -1545,13 +1730,13 @@ function AdminSettingsPage({ milkPrice, onSuccess, onError, onReload }) {
         Manage Milk Price (INR per Litre)
       </h3>
       <p className="mt-1 text-xs text-slate-500">
-        Initial price is â‚¹56/litre. Updating this updates active customer
+        Initial price is ₹56/litre. Updating this updates active customer
         subscriptions in Supabase.
       </p>
       <form onSubmit={handleSave} className="mt-4 space-y-4">
         <div>
           <label className="block text-xs font-semibold text-slate-700">
-            Milk Price (â‚¹ / Litre)
+            Milk Price (₹ / Litre)
           </label>
           <input
             type="number"

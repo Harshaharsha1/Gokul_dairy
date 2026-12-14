@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -16,11 +16,12 @@ import {
   Phone,
   Edit3,
   Save,
+  Download,
 } from 'lucide-react';
 import RoleLayout from '../components/RoleLayout';
 import StatCard from '../components/StatCard';
 import { useAuth } from '../context/AuthContext';
-import { dairyService, todayIsoDate } from '../services/dairyService';
+import { dairyService, todayIsoDate, addDaysIso } from '../services/dairyService';
 import {
   calculateCustomerMonthlyBill,
   extractBillingMonths,
@@ -188,8 +189,10 @@ export default function CustomerPortal() {
             path="bills"
             element={
               <CustomerBillsPage
+                customerName={data.customer.name}
                 currentBill={currentBill}
                 previousBills={previousBills}
+                deliveries={data.deliveries}
                 payments={data.payments}
               />
             }
@@ -207,7 +210,14 @@ function CustomerHome({ data, currentBill, onSuccess, onError, onReload }) {
 
   const today = todayIsoDate();
   const todayDelivery = deliveries.find((d) => d.delivery_date === today);
-  const activePause = pauses.find((p) => p.status === 'active');
+  const activePause = pauses.find(
+    (p) => p.status === 'active' && today >= p.start_date && today <= p.end_date
+  );
+  const upcomingPause = pauses.find(
+    (p) => p.status === 'active' && p.start_date > today
+  );
+  const isPausedNow =
+    subscription?.status === 'paused' || Boolean(activePause);
 
   async function handleQuickResume() {
     setBusy(true);
@@ -237,12 +247,12 @@ function CustomerHome({ data, currentBill, onSuccess, onError, onReload }) {
             </h2>
             <span
               className={`rounded-full px-3 py-0.5 text-xs font-bold uppercase ${
-                subscription?.status === 'active'
-                  ? 'bg-green-100 text-green-700'
-                  : 'bg-amber-100 text-amber-800'
+                isPausedNow
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-green-100 text-green-700'
               }`}
             >
-              {subscription?.status || 'active'}
+              {isPausedNow ? 'paused' : subscription?.status || 'active'}
             </span>
             {customer.is_demo && (
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
@@ -256,7 +266,7 @@ function CustomerHome({ data, currentBill, onSuccess, onError, onReload }) {
           </p>
         </div>
 
-        {subscription?.status === 'paused' && (
+        {(isPausedNow || upcomingPause) && (
           <button
             type="button"
             disabled={busy}
@@ -264,7 +274,11 @@ function CustomerHome({ data, currentBill, onSuccess, onError, onReload }) {
             className="inline-flex items-center gap-2 rounded-xl bg-green-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-green-800 disabled:opacity-60"
           >
             <PlayCircle className="h-4 w-4" />
-            {busy ? 'Resuming...' : 'Resume Milk Delivery'}
+            {busy
+              ? 'Resuming...'
+              : isPausedNow
+                ? 'Resume Milk Delivery'
+                : 'Cancel Scheduled Pause'}
           </button>
         )}
       </div>
@@ -280,14 +294,14 @@ function CustomerHome({ data, currentBill, onSuccess, onError, onReload }) {
         />
         <StatCard
           title="Milk Price"
-          value={`â‚¹${milkPrice} / Litre`}
+          value={`₹${milkPrice} / Litre`}
           subtitle="Current subscription rate"
           icon={IndianRupee}
           tone="emerald"
         />
         <StatCard
           title="Running Monthly Bill"
-          value={`â‚¹${(currentBill?.totalAmount ?? 0).toLocaleString('en-IN')}`}
+          value={`₹${(currentBill?.totalAmount ?? 0).toLocaleString('en-IN')}`}
           subtitle={`${currentBill?.totalLitres ?? 0} L (${currentBill?.completedDays ?? 0} completed)`}
           badge={currentBill?.paymentStatus || 'pending'}
           icon={Receipt}
@@ -298,17 +312,19 @@ function CustomerHome({ data, currentBill, onSuccess, onError, onReload }) {
           value={
             todayDelivery
               ? todayDelivery.status.replace('_', ' ').toUpperCase()
-              : subscription?.status === 'paused'
+              : isPausedNow
                 ? 'PAUSED'
                 : 'SCHEDULED'
           }
           subtitle={
             activePause
               ? `Pause: ${activePause.start_date} to ${activePause.end_date}`
-              : customer.delivery_slot
+              : upcomingPause
+                ? `Scheduled pause: ${upcomingPause.start_date} to ${upcomingPause.end_date}`
+                : customer.delivery_slot
           }
           icon={CheckCircle2}
-          tone={subscription?.status === 'paused' ? 'amber' : 'emerald'}
+          tone={isPausedNow ? 'amber' : 'emerald'}
         />
       </div>
 
@@ -316,10 +332,10 @@ function CustomerHome({ data, currentBill, onSuccess, onError, onReload }) {
       {currentBill && (
         <div className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs">
           <h3 className="text-base font-bold text-slate-900">
-            {currentBill.monthLabel} â€” Running Bill Calculation
+            {currentBill.monthLabel} — Running Bill Calculation
           </h3>
           <p className="mt-0.5 text-xs text-slate-500">
-            Formula: Total Bill = Total Completed Litres Ã— Milk Price (paused &amp;
+            Formula: Total Bill = Total Completed Litres × Milk Price (paused &amp;
             uncompleted days excluded)
           </p>
           <div className="mt-4 grid gap-4 rounded-xl border border-green-100 bg-green-50/70 p-4 sm:grid-cols-4">
@@ -352,7 +368,7 @@ function CustomerHome({ data, currentBill, onSuccess, onError, onReload }) {
                 Running Total
               </p>
               <p className="mt-1 text-2xl font-extrabold text-green-800">
-                â‚¹{currentBill.totalAmount.toLocaleString('en-IN')}
+                ₹{currentBill.totalAmount.toLocaleString('en-IN')}
               </p>
               <p className="text-[11px] font-medium text-green-700">
                 {currentBill.formulaText}
@@ -516,13 +532,13 @@ function CustomerProfilePage({ data, onSuccess, onError, onReload }) {
           <div className="flex justify-between py-3">
             <dt className="text-slate-500">Route / Slot</dt>
             <dd className="font-medium text-slate-800">
-              {customer.route_name} â€¢ {customer.delivery_slot}
+              {customer.route_name} • {customer.delivery_slot}
             </dd>
           </div>
           <div className="flex justify-between py-3">
             <dt className="text-slate-500">Daily Quantity &amp; Price</dt>
             <dd className="font-bold text-green-700">
-              {subscription?.daily_quantity} L/day @ â‚¹{milkPrice}/L
+              {subscription?.daily_quantity} L/day @ ₹{milkPrice}/L
             </dd>
           </div>
         </dl>
@@ -533,10 +549,20 @@ function CustomerProfilePage({ data, onSuccess, onError, onReload }) {
 
 function CustomerSchedulePage({ data, onSuccess, onError, onReload }) {
   const { customer, subscription, pauses } = data;
-  const [startDate, setStartDate] = useState(todayIsoDate());
-  const [endDate, setEndDate] = useState(todayIsoDate());
+  const today = todayIsoDate();
+  const [startDate, setStartDate] = useState(today);
+  const [endDate, setEndDate] = useState(today);
   const [reason, setReason] = useState('Travelling out of town');
   const [busy, setBusy] = useState(false);
+
+  const activePauseToday = pauses.find(
+    (p) => p.status === 'active' && today >= p.start_date && today <= p.end_date
+  );
+  const scheduledPause = pauses.find(
+    (p) => p.status === 'active' && p.start_date > today
+  );
+  const isPausedNow =
+    subscription?.status === 'paused' || Boolean(activePauseToday);
 
   async function handlePause(e) {
     e.preventDefault();
@@ -592,11 +618,14 @@ function CustomerSchedulePage({ data, onSuccess, onError, onReload }) {
           </span>
         </div>
 
-        {subscription?.status === 'paused' ? (
+        {isPausedNow ? (
           <div className="mt-5 space-y-4">
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-              Your milk delivery is currently <strong>PAUSED</strong>. Resume
-              anytime to restart morning deliveries.
+              Your milk delivery is currently <strong>PAUSED</strong>
+              {activePauseToday
+                ? ` (${activePauseToday.start_date} to ${activePauseToday.end_date})`
+                : ''}
+              . Resume anytime to restart morning deliveries.
             </div>
             <button
               type="button"
@@ -608,8 +637,50 @@ function CustomerSchedulePage({ data, onSuccess, onError, onReload }) {
               {busy ? 'Resuming...' : 'Resume Milk Delivery'}
             </button>
           </div>
+        ) : scheduledPause ? (
+          <div className="mt-5 space-y-4">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+              You have an upcoming scheduled pause from{' '}
+              <strong>
+                {scheduledPause.start_date} to {scheduledPause.end_date}
+              </strong>{' '}
+              ({scheduledPause.reason || 'Travelling'}). Morning deliveries stay
+              active until {scheduledPause.start_date}.
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleResume}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-green-700 py-2.5 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-60"
+            >
+              <PlayCircle className="h-4 w-4" />
+              {busy ? 'Updating...' : 'Cancel Scheduled Pause & Resume'}
+            </button>
+          </div>
         ) : (
           <form onSubmit={handlePause} className="mt-4 space-y-4">
+            <div className="rounded-xl border border-green-100 bg-green-50/70 px-3 py-2 text-[11px] font-medium text-green-900">
+              Morning route cutoff: submit next-day pause requests before 9:00 PM IST.
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: 'Tomorrow', start: addDaysIso(today, 1), end: addDaysIso(today, 1) },
+                { label: '3 Days', start: addDaysIso(today, 1), end: addDaysIso(today, 3) },
+                { label: '1 Week', start: addDaysIso(today, 1), end: addDaysIso(today, 7) },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setStartDate(preset.start);
+                    setEndDate(preset.end);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-green-300 hover:bg-green-50"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
@@ -762,7 +833,7 @@ function CustomerHistoryPage({ deliveries }) {
                     {row.quantity} L
                   </td>
                   <td className="py-3 pr-4 text-slate-700">
-                    â‚¹
+                    ₹
                     {row.status === 'completed'
                       ? (Number(row.quantity) * Number(row.unit_price)).toFixed(
                           2
@@ -770,7 +841,7 @@ function CustomerHistoryPage({ deliveries }) {
                       : '0.00'}
                   </td>
                   <td className="py-3 pr-4 text-xs text-slate-500">
-                    {row.notes || 'â€”'}
+                    {row.notes || '—'}
                   </td>
                   <td className="py-3">
                     <span
@@ -797,29 +868,73 @@ function CustomerHistoryPage({ deliveries }) {
   );
 }
 
-function CustomerBillsPage({ currentBill, previousBills, payments }) {
+function CustomerBillsPage({ customerName, currentBill, previousBills, deliveries = [], payments }) {
+  function downloadStatementCsv(bill) {
+    if (!bill) return;
+    const monthRows = deliveries
+      .filter((d) => d.delivery_date?.startsWith(bill.monthKey))
+      .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date));
+    const lines = [
+      ['Household', customerName],
+      ['Billing Month', bill.monthLabel],
+      ['Milk Price (INR/L)', bill.milkPrice],
+      ['Completed Days', bill.completedDays],
+      ['Excluded Paused Days', bill.pausedDays],
+      ['Excluded Missed Days', bill.missedDays],
+      ['Total Completed Litres', bill.totalLitres],
+      ['Total Bill (INR)', bill.totalAmount],
+      ['Payment Status', bill.paymentStatus],
+      [],
+      ['Date', 'Status', 'Litres', 'Charge (INR)'],
+      ...monthRows.map((d) => [
+        d.delivery_date,
+        d.status,
+        d.status === 'completed' ? d.quantity : 0,
+        d.status === 'completed' ? (Number(d.quantity) * Number(d.unit_price || bill.milkPrice)).toFixed(2) : '0.00',
+      ]),
+    ];
+    const csv = lines.map((r) => r.map((v) => `"${String(v ?? '').replaceAll('"', '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gokula-bill-${bill.monthKey}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
       {currentBill && (
         <div className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Current Month Running Bill â€” {currentBill.monthLabel}
+                Current Month Running Bill — {currentBill.monthLabel}
               </h3>
               <p className="text-xs text-slate-500">
                 Due date: {currentBill.dueDate}
               </p>
             </div>
-            <span
-              className={`rounded-full px-3 py-1 text-xs font-bold uppercase ${
-                currentBill.paymentStatus === 'paid'
-                  ? 'bg-green-100 text-green-700'
-                  : 'bg-amber-100 text-amber-800'
-              }`}
-            >
-              {currentBill.paymentStatus}
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => downloadStatementCsv(currentBill)}
+                className="inline-flex items-center gap-1 rounded-xl border border-green-200 bg-green-50 px-3 py-1.5 text-xs font-semibold text-green-700 hover:bg-green-100"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Statement
+              </button>
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-bold uppercase ${
+                  currentBill.paymentStatus === 'paid'
+                    ? 'bg-green-100 text-green-700'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {currentBill.paymentStatus}
+              </span>
+            </div>
           </div>
 
           <div className="mt-4 grid gap-4 rounded-xl border border-green-100 bg-green-50/70 p-4 sm:grid-cols-4">
@@ -836,7 +951,7 @@ function CustomerBillsPage({ currentBill, previousBills, payments }) {
                 Total Litres &amp; Price
               </p>
               <p className="mt-1 text-xl font-bold text-slate-900">
-                {currentBill.totalLitres} L Ã— â‚¹{currentBill.milkPrice}/L
+                {currentBill.totalLitres} L × ₹{currentBill.milkPrice}/L
               </p>
             </div>
             <div>
@@ -852,7 +967,7 @@ function CustomerBillsPage({ currentBill, previousBills, payments }) {
                 Final Bill Amount
               </p>
               <p className="mt-1 text-2xl font-extrabold text-green-800">
-                â‚¹{currentBill.totalAmount.toLocaleString('en-IN')}
+                ₹{currentBill.totalAmount.toLocaleString('en-IN')}
               </p>
             </div>
           </div>
@@ -894,7 +1009,7 @@ function CustomerBillsPage({ currentBill, previousBills, payments }) {
                       {b.formulaText}
                     </td>
                     <td className="py-3 pr-4 font-bold">
-                      â‚¹{b.totalAmount.toLocaleString('en-IN')}
+                      ₹{b.totalAmount.toLocaleString('en-IN')}
                     </td>
                     <td className="py-3">
                       <span
@@ -940,10 +1055,10 @@ function CustomerBillsPage({ currentBill, previousBills, payments }) {
                       {p.payment_method}
                     </td>
                     <td className="py-2.5 pr-4 text-xs text-slate-500">
-                      {p.reference_no || 'â€”'}
+                      {p.reference_no || '—'}
                     </td>
                     <td className="py-2.5 font-bold text-green-700">
-                      â‚¹{Number(p.amount).toLocaleString('en-IN')}
+                      ₹{Number(p.amount).toLocaleString('en-IN')}
                     </td>
                   </tr>
                 ))}

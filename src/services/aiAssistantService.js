@@ -1,6 +1,7 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient.js';
+import { todayIsoDate } from '../services/dairyService.js';
 
-const TODAY_DATE = new Date().toISOString().slice(0, 10);
+const TODAY_DATE = todayIsoDate();
 const CURRENT_MONTH_KEY = TODAY_DATE.slice(0, 7);
 
 /**

@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -14,6 +14,7 @@ import {
   Loader2,
   Droplets,
   Search,
+  RotateCcw,
 } from 'lucide-react';
 import RoleLayout from '../components/RoleLayout';
 import StatCard from '../components/StatCard';
@@ -132,6 +133,27 @@ export default function StaffPortal() {
     }
   }
 
+  async function handleResetStatus(stop) {
+    if (!data?.staffProfile || !stop.existingDeliveryId) return;
+    setSubmittingId(stop.customerId);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      await dairyService.resetStaffDeliveryStatus({
+        existingDeliveryId: stop.existingDeliveryId,
+        staffId: data.staffProfile.id,
+        deliveryDate: today,
+        dailyQuantity: stop.dailyQuantity,
+      });
+      setSuccessMsg(`Reset ${stop.customerName} (${today}) back to Pending.`);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setSubmittingId(null);
+    }
+  }
+
   return (
     <RoleLayout
       roleTitle="Delivery Staff Portal"
@@ -202,6 +224,7 @@ export default function StaffPortal() {
                 pausedStops={pausedStops}
                 submittingId={submittingId}
                 onMarkStatus={handleMarkStatus}
+                onResetStatus={handleResetStatus}
               />
             }
           />
@@ -212,6 +235,7 @@ export default function StaffPortal() {
                 stops={activeStops}
                 submittingId={submittingId}
                 onMarkStatus={handleMarkStatus}
+                onResetStatus={handleResetStatus}
               />
             }
           />
@@ -238,11 +262,27 @@ function StaffHome({
   pausedStops,
   submittingId,
   onMarkStatus,
+  onResetStatus,
 }) {
   const totalLitres = activeStops.reduce((s, i) => s + i.dailyQuantity, 0);
+  const finishedStops = activeStops.filter((s) => s.status !== 'pending').length;
+  const pct = activeStops.length > 0 ? Math.round((finishedStops / activeStops.length) * 100) : 0;
 
   return (
     <div className="space-y-6">
+      <div className="rounded-2xl border border-green-100 bg-white p-4 shadow-xs">
+        <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+          <span>Today&apos;s Route Completion ({finishedStops} of {activeStops.length} active stops)</span>
+          <span className="text-green-700">{pct}%</span>
+        </div>
+        <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+          <div
+            className="h-full rounded-full bg-green-600 transition-all"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </div>
+
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard
           title="Assigned Active Stops"
@@ -278,12 +318,13 @@ function StaffHome({
         stops={activeStops}
         submittingId={submittingId}
         onMarkStatus={onMarkStatus}
+        onResetStatus={onResetStatus}
       />
     </div>
   );
 }
 
-function StaffDeliveriesPage({ stops, submittingId, onMarkStatus }) {
+function StaffDeliveriesPage({ stops, submittingId, onMarkStatus, onResetStatus }) {
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
 
@@ -426,7 +467,7 @@ function StaffDeliveriesPage({ stops, submittingId, onMarkStatus }) {
                       </button>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-between text-xs font-bold">
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
                       <span
                         className={
                           stop.status === 'completed'
@@ -438,15 +479,29 @@ function StaffDeliveriesPage({ stops, submittingId, onMarkStatus }) {
                           ? 'Completed (Recorded)'
                           : 'Not Delivered (Recorded)'}
                       </span>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 uppercase ${
-                          stop.status === 'completed'
-                            ? 'bg-green-100 text-green-700'
-                            : 'bg-red-100 text-red-700'
-                        }`}
-                      >
-                        {stop.status.replace('_', ' ')}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 uppercase ${
+                            stop.status === 'completed'
+                              ? 'bg-green-100 text-green-700'
+                              : 'bg-red-100 text-red-700'
+                          }`}
+                        >
+                          {stop.status.replace('_', ' ')}
+                        </span>
+                        {stop.existingDeliveryId && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onResetStatus(stop)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                            title="Undo mistake and revert to Pending"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Undo
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -584,7 +639,7 @@ function StaffPausedPage({ pausedStops }) {
               <div>
                 <p className="font-bold text-slate-900">{s.customerName}</p>
                 <p className="text-xs text-slate-600">
-                  {s.address} â€¢ {s.dailyQuantity} L/day
+                  {s.address} • {s.dailyQuantity} L/day
                 </p>
                 {s.pauseReason && (
                   <p className="mt-1 text-xs font-medium text-amber-800">

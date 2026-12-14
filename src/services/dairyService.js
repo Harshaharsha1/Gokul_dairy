@@ -1,12 +1,25 @@
-import { supabase } from '../lib/supabaseClient';
+import { supabase } from '../lib/supabaseClient.js';
 import {
   DEFAULT_MILK_PRICE,
   calculateCustomerMonthlyBill,
   extractBillingMonths,
-} from '../utils/billingCalculator';
+} from '../utils/billingCalculator.js';
 
 export function todayIsoDate() {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addDaysIso(baseDateStr, offsetDays) {
+  const [y, m, d] = baseDateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + offsetDays);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
 }
 
 function assertSupabase() {
@@ -122,6 +135,9 @@ export const dairyService = {
       throw new Error('Pause end date cannot be before start date.');
     }
 
+    const today = todayIsoDate();
+    const isPausedToday = today >= startDate && today <= endDate;
+
     const { error: pauseErr } = await supabase.from('pauses').insert({
       customer_id: customerId,
       start_date: startDate,
@@ -131,14 +147,15 @@ export const dairyService = {
     });
     if (pauseErr) throw new Error(pauseErr.message);
 
-    const { error: subErr } = await supabase
-      .from('subscriptions')
-      .update({ status: 'paused', updated_at: new Date().toISOString() })
-      .eq('customer_id', customerId);
-    if (subErr) throw new Error(subErr.message);
+    // Only mark the subscription paused immediately if today falls within the pause window;
+    // future pauses remain 'active' until startDate so today's deliveries are not skipped.
+    if (isPausedToday) {
+      const { error: subErr } = await supabase
+        .from('subscriptions')
+        .update({ status: 'paused', updated_at: new Date().toISOString() })
+        .eq('customer_id', customerId);
+      if (subErr) throw new Error(subErr.message);
 
-    const today = todayIsoDate();
-    if (today >= startDate && today <= endDate) {
       await supabase
         .from('deliveries')
         .update({ status: 'paused', quantity: 0, notes: reason?.trim() || '' })
@@ -288,6 +305,36 @@ export const dairyService = {
         );
       }
       throw new Error(error.message);
+    }
+  },
+
+  async resetStaffDeliveryStatus({
+    existingDeliveryId,
+    staffId,
+    deliveryDate,
+    dailyQuantity,
+  }) {
+    assertSupabase();
+    if (!existingDeliveryId) {
+      throw new Error('Delivery record ID is missing.');
+    }
+
+    const { data, error } = await supabase
+      .from('deliveries')
+      .update({
+        status: 'pending',
+        quantity: Number(dailyQuantity || 1),
+        delivered_at: null,
+      })
+      .eq('id', existingDeliveryId)
+      .eq('staff_id', staffId)
+      .eq('delivery_date', deliveryDate)
+      .in('status', ['completed', 'not_delivered'])
+      .select('id');
+
+    if (error) throw new Error(error.message);
+    if (!data || data.length === 0) {
+      throw new Error('Could not reset this delivery status.');
     }
   },
 
