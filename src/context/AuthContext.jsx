@@ -32,7 +32,7 @@ export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState('');
-  const signingUpRef = useRef(false);
+  const authBusyRef = useRef(false);
 
   const ensureDeliveryStaffRow = useCallback(async ({ userId, fullName, email, phone, routeName }) => {
     const cleanEmail = (email || '').trim().toLowerCase();
@@ -72,9 +72,9 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const loadUserProfile = useCallback(async (user) => {
+  const loadUserProfile = useCallback(async (user, { commitState = true } = {}) => {
     if (!supabase || !user) {
-      setProfile(null);
+      if (commitState) setProfile(null);
       return null;
     }
 
@@ -89,7 +89,7 @@ export function AuthProvider({ children }) {
     }
 
     if (data) {
-      setProfile(data);
+      if (commitState) setProfile(data);
       return data;
     }
 
@@ -131,7 +131,7 @@ export function AuthProvider({ children }) {
         phone,
         routeName,
       });
-      setProfile(createdProfile);
+      if (commitState) setProfile(createdProfile);
       return createdProfile;
     }
 
@@ -177,7 +177,7 @@ export function AuthProvider({ children }) {
       }
     }
 
-    setProfile(createdProfile);
+    if (commitState) setProfile(createdProfile);
     return createdProfile;
   }, [ensureDeliveryStaffRow]);
 
@@ -216,7 +216,7 @@ export function AuthProvider({ children }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
-      if (signingUpRef.current) return;
+      if (authBusyRef.current) return;
       setSession(nextSession);
       if (nextSession?.user) {
         try {
@@ -248,28 +248,35 @@ export function AuthProvider({ children }) {
     }
 
     setAuthError('');
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: cleanEmail,
-      password,
-    });
-    if (error) throw new Error(error.message);
+    authBusyRef.current = true;
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      });
+      if (error) throw new Error(error.message);
 
-    const loadedProfile = await loadUserProfile(data.user);
+      // Load profile without committing React auth state until role check passes
+      const loadedProfile = await loadUserProfile(data.user, { commitState: false });
 
-    // Strictly verify the selected login role matches the database role
-    if (loadedProfile.role !== expectedRole) {
-      await supabase.auth.signOut();
-      setSession(null);
-      setProfile(null);
-      const actualLabel = ROLE_LABELS[loadedProfile.role] || loadedProfile.role;
-      const expectedLabel = ROLE_LABELS[expectedRole] || expectedRole;
-      throw new Error(
-        `Role mismatch: Your account belongs to ${actualLabel}, not ${expectedLabel}. Please select ${actualLabel} Login to sign in.`
-      );
+      // Strictly verify the selected login role matches the database role
+      if (loadedProfile.role !== expectedRole) {
+        await supabase.auth.signOut();
+        setSession(null);
+        setProfile(null);
+        const actualLabel = ROLE_LABELS[loadedProfile.role] || loadedProfile.role;
+        const expectedLabel = ROLE_LABELS[expectedRole] || expectedRole;
+        throw new Error(
+          `Role mismatch: Your account belongs to ${actualLabel}, not ${expectedLabel}. Please select ${actualLabel} Login to sign in.`
+        );
+      }
+
+      setProfile(loadedProfile);
+      setSession(data.session);
+      return loadedProfile;
+    } finally {
+      authBusyRef.current = false;
     }
-
-    setSession(data.session);
-    return loadedProfile;
   }
 
   async function resetPassword(email) {
@@ -323,7 +330,7 @@ export function AuthProvider({ children }) {
     }
 
     const redirectTo = `${window.location.origin}/login`;
-    signingUpRef.current = true;
+    authBusyRef.current = true;
     try {
       const { data: authData, error: signUpErr } = await supabase.auth.signUp({
         email: cleanEmail,
@@ -413,7 +420,7 @@ export function AuthProvider({ children }) {
         message: 'Customer account created! Please sign in with your credentials.',
       };
     } finally {
-      signingUpRef.current = false;
+      authBusyRef.current = false;
     }
   }
 
@@ -444,7 +451,7 @@ export function AuthProvider({ children }) {
       throw new Error('Passwords do not match.');
     }
 
-    signingUpRef.current = true;
+    authBusyRef.current = true;
     try {
       const { data: authData, error: signUpErr } = await supabase.auth.signUp({
         email: cleanEmail,
@@ -498,7 +505,7 @@ export function AuthProvider({ children }) {
         message: 'Staff account created! Sign in under Staff Login.',
       };
     } finally {
-      signingUpRef.current = false;
+      authBusyRef.current = false;
     }
   }
 

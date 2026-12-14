@@ -331,7 +331,7 @@ export default function LoginPage() {
                 ].map(({ id, label, icon: Icon }) => {
                   const on = signinRole === id;
                   return (
-                    <button key={id} onClick={() => { setSigninRole(id); reset(); }}
+                    <button key={id} type="button" onClick={() => { setSigninRole(id); reset(); }}
                       className={`flex flex-col items-center gap-1.5 rounded-2xl border-2 py-3 text-xs font-bold transition-all ${
                         on ? 'border-green-600 bg-green-600 text-white shadow-md' : 'border-gray-200 bg-white text-gray-500 hover:border-green-200 hover:bg-green-50'
                       }`}>
