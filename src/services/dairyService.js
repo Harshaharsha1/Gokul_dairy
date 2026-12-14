@@ -4,6 +4,99 @@ import {
   calculateCustomerPeriodBill,
   extractBillingMonths,
 } from '../utils/billingCalculator.js';
+import {
+  cleanEmail,
+  cleanFullName,
+  validateCity,
+  validateEmailAddress,
+  validateFullName,
+  validateHouseNumber,
+  validateMilkQuantity,
+  validatePhoneNumber,
+  validatePinCode,
+  validateStreetArea,
+} from '../utils/authValidation.js';
+
+function mapCustomerDbError(error) {
+  if (!error) return null;
+  const msg = String(error.message || '');
+  if (error.code === '23505' || msg.includes('duplicate key')) {
+    if (msg.includes('uq_customers_phone') || msg.toLowerCase().includes('phone')) {
+      return new Error('This 10-digit mobile number is already registered.');
+    }
+    if (msg.toLowerCase().includes('email')) {
+      return new Error('An account with this email address already exists.');
+    }
+  }
+  return new Error(msg || 'Database operation failed.');
+}
+
+function buildValidatedCustomerFields(form, { requireEmail = false } = {}) {
+  const nameErr = validateFullName(form.name);
+  if (nameErr) throw new Error(nameErr);
+  const name = cleanFullName(form.name);
+
+  const phoneErr = validatePhoneNumber(form.phone);
+  if (phoneErr) throw new Error(phoneErr);
+  const phone = String(form.phone || '').trim();
+
+  let email = undefined;
+  if (requireEmail || form.email !== undefined) {
+    const emailErr = validateEmailAddress(form.email || '');
+    if (requireEmail && emailErr) throw new Error(emailErr);
+    if (!emailErr) email = cleanEmail(form.email);
+  }
+
+  const rawAddress = String(form.address || '').trim();
+  const hasStructured =
+    form.house_number !== undefined &&
+    form.street_area !== undefined &&
+    form.city !== undefined &&
+    form.pin_code !== undefined;
+
+  let house_number;
+  let street_area;
+  let city;
+  let pin_code;
+
+  if (hasStructured) {
+    const hErr = validateHouseNumber(form.house_number);
+    const sErr = validateStreetArea(form.street_area);
+    const cErr = validateCity(form.city);
+    const pErr = validatePinCode(form.pin_code);
+    if (hErr) throw new Error(hErr);
+    if (sErr) throw new Error(sErr);
+    if (cErr) throw new Error(cErr);
+    if (pErr) throw new Error(pErr);
+    house_number = String(form.house_number).trim();
+    street_area = String(form.street_area).trim();
+    city = cleanFullName(form.city);
+    pin_code = String(form.pin_code).trim();
+  } else {
+    if (!rawAddress) throw new Error('Delivery address is required.');
+    const parts = rawAddress.split(',').map((p) => p.trim()).filter(Boolean);
+    const pinMatch = rawAddress.match(/\b([0-9]{6})\b/);
+    pin_code = pinMatch ? pinMatch[1] : '570001';
+    house_number = parts[0] || rawAddress;
+    street_area = parts.length > 1 ? parts.slice(1, -1).join(', ') || parts[1] : rawAddress;
+    const rawCityPart = parts.length >= 3 ? parts[parts.length - 1].replace(/\s*-?\s*[0-9]{6}\s*$/, '').trim() : '';
+    city = rawCityPart && !/[0-9]/.test(rawCityPart) ? cleanFullName(rawCityPart) : 'Mysuru';
+  }
+
+  const address =
+    rawAddress || `${house_number}, ${street_area}, ${city} - ${pin_code}`;
+
+  return {
+    name,
+    phone,
+    email,
+    house_number,
+    street_area,
+    city,
+    pin_code,
+    address,
+  };
+}
 
 export function todayIsoDate() {
   const now = new Date();
@@ -111,19 +204,24 @@ export const dairyService = {
 
   async updateCustomerProfile(customerId, updates) {
     assertSupabase();
+    const fields = buildValidatedCustomerFields(updates);
     const { error } = await supabase
       .from('customers')
       .update({
-        name: updates.name.trim(),
-        phone: updates.phone.trim(),
-        address: updates.address.trim(),
+        name: fields.name,
+        phone: fields.phone,
+        house_number: fields.house_number,
+        street_area: fields.street_area,
+        city: fields.city,
+        pin_code: fields.pin_code,
+        address: fields.address,
         route_name: updates.route_name,
         delivery_note: updates.delivery_note?.trim() || '',
         updated_at: new Date().toISOString(),
       })
       .eq('id', customerId);
 
-    if (error) throw new Error(error.message);
+    if (error) throw mapCustomerDbError(error);
   },
 
   async pauseCustomerDelivery(customerId, { startDate, endDate, reason }) {
@@ -417,29 +515,34 @@ export const dairyService = {
 
   async adminCreateCustomer(form, milkPrice) {
     assertSupabase();
+    const fields = buildValidatedCustomerFields(form, { requireEmail: true });
+    const qtyErr = validateMilkQuantity(form.daily_quantity);
+    if (qtyErr) {
+      throw new Error(qtyErr);
+    }
     const qty = Number(form.daily_quantity);
-    if (!form.name?.trim() || !form.email?.trim() || !form.address?.trim()) {
-      throw new Error('Customer name, email, and address are required.');
-    }
-    if (!Number.isFinite(qty) || qty <= 0) {
-      throw new Error('Daily quantity must be greater than 0 litres.');
-    }
 
     const { data: cust, error: custErr } = await supabase
       .from('customers')
       .insert({
-        name: form.name.trim(),
-        email: form.email.trim().toLowerCase(),
-        phone: form.phone?.trim() || '',
-        address: form.address.trim(),
+        name: fields.name,
+        email: fields.email,
+        phone: fields.phone,
+        house_number: fields.house_number,
+        street_area: fields.street_area,
+        city: fields.city,
+        pin_code: fields.pin_code,
+        address: fields.address,
         route_name: form.route_name || 'Gokulam North',
         delivery_slot: form.delivery_slot || '5:30 AM - 6:15 AM',
         delivery_note: form.delivery_note?.trim() || '',
+        terms_accepted: true,
+        terms_accepted_at: new Date().toISOString(),
         is_active: true,
       })
       .select('*')
       .single();
-    if (custErr) throw new Error(custErr.message);
+    if (custErr) throw mapCustomerDbError(custErr);
 
     const { error: subErr } = await supabase.from('subscriptions').insert({
       customer_id: cust.id,
@@ -466,26 +569,29 @@ export const dairyService = {
 
   async adminUpdateCustomer(customerId, form) {
     assertSupabase();
+    const fields = buildValidatedCustomerFields(form);
+    const qtyErr = validateMilkQuantity(form.daily_quantity);
+    if (qtyErr) {
+      throw new Error(qtyErr);
+    }
     const qty = Number(form.daily_quantity);
-    if (!form.name?.trim() || !form.address?.trim()) {
-      throw new Error('Name and address are required.');
-    }
-    if (!Number.isFinite(qty) || qty <= 0) {
-      throw new Error('Daily quantity must be greater than 0.');
-    }
 
     const { error: custErr } = await supabase
       .from('customers')
       .update({
-        name: form.name.trim(),
-        phone: form.phone?.trim() || '',
-        address: form.address.trim(),
+        name: fields.name,
+        phone: fields.phone,
+        house_number: fields.house_number,
+        street_area: fields.street_area,
+        city: fields.city,
+        pin_code: fields.pin_code,
+        address: fields.address,
         route_name: form.route_name || 'Gokulam North',
         delivery_note: form.delivery_note?.trim() || '',
         updated_at: new Date().toISOString(),
       })
       .eq('id', customerId);
-    if (custErr) throw new Error(custErr.message);
+    if (custErr) throw mapCustomerDbError(custErr);
 
     const { error: subErr } = await supabase
       .from('subscriptions')

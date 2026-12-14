@@ -459,8 +459,10 @@ function CustomerProfilePage({ data, onSuccess, onError, onReload }) {
               Phone Number *
             </label>
             <input
-              type="text"
+              type="tel"
               required
+              maxLength={10}
+              placeholder="10-digit mobile (e.g. 9845012345)"
               value={form.phone}
               onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-green-500"

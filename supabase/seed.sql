@@ -24,21 +24,27 @@ set
   is_demo = true;
 
 -- 3. Eight Demonstration Households
-insert into public.customers (name, email, phone, address, route_name, delivery_slot, delivery_note, is_active, is_demo)
+insert into public.customers (name, email, phone, house_number, street_area, city, pin_code, address, route_name, delivery_slot, delivery_note, terms_accepted, terms_accepted_at, is_active, is_demo)
 values
-  ('Sharma', 'customer.demo@example.com', '+91 98450 10001', '12, 1st Cross, Gokulam Stage 1, Mysuru', 'Gokulam North', '5:30 AM - 6:15 AM', '[DEMO] Leave bottle in insulated bag near gate', true, true),
-  ('Rao', 'rao.demo@example.com', '+91 98450 10002', '45, Contour Road, Gokulam Stage 2, Mysuru', 'Gokulam North', '5:30 AM - 6:15 AM', '[DEMO] Ring bell once and leave at porch', true, true),
-  ('Iyer', 'iyer.demo@example.com', '+91 98450 10003', '88, Kalidasa Road, V.V. Mohalla, Mysuru', 'VV Mohalla', '6:00 AM - 6:45 AM', '[DEMO] Place on porch table', true, true),
-  ('Khan', 'khan.demo@example.com', '+91 98450 10004', '19, Temple Road, Jayalakshmipuram, Mysuru', 'Jayalakshmipuram', '6:15 AM - 7:00 AM', '[DEMO] Gate delivery box', true, true),
-  ('Gowda', 'gowda.demo@example.com', '+91 98450 10005', '104, 5th Main, Yadavagiri, Mysuru', 'Yadavagiri', '5:45 AM - 6:30 AM', '[DEMO] Hand over to security guard', true, true),
-  ('Thomas', 'thomas.demo@example.com', '+91 98450 10006', '27, Adipampa Road, V.V. Mohalla, Mysuru', 'VV Mohalla', '6:00 AM - 6:45 AM', '[DEMO] Front door hook', true, true),
-  ('Bhat', 'bhat.demo@example.com', '+91 98450 10007', '63, 2nd Stage, Vijayanagar, Mysuru', 'Vijayanagar', '6:30 AM - 7:15 AM', '[DEMO] Leave near shoe rack', true, true),
-  ('Reddy', 'reddy.demo@example.com', '+91 98450 10008', '150, Gokulam Main Road, Mysuru', 'Gokulam North', '5:30 AM - 6:15 AM', '[DEMO] Two 1L glass bottles', true, true)
+  ('Sharma', 'customer.demo@example.com', '9845010001', '12', '1st Cross, Gokulam Stage 1', 'Mysuru', '570002', '12, 1st Cross, Gokulam Stage 1, Mysuru - 570002', 'Gokulam North', '5:30 AM - 6:15 AM', '[DEMO] Leave bottle in insulated bag near gate', true, now(), true, true),
+  ('Rao', 'rao.demo@example.com', '9845010002', '45', 'Contour Road, Gokulam Stage 2', 'Mysuru', '570002', '45, Contour Road, Gokulam Stage 2, Mysuru - 570002', 'Gokulam North', '5:30 AM - 6:15 AM', '[DEMO] Ring bell once and leave at porch', true, now(), true, true),
+  ('Iyer', 'iyer.demo@example.com', '9845010003', '88', 'Kalidasa Road, V.V. Mohalla', 'Mysuru', '570002', '88, Kalidasa Road, V.V. Mohalla, Mysuru - 570002', 'VV Mohalla', '6:00 AM - 6:45 AM', '[DEMO] Place on porch table', true, now(), true, true),
+  ('Khan', 'khan.demo@example.com', '9845010004', '19', 'Temple Road, Jayalakshmipuram', 'Mysuru', '570012', '19, Temple Road, Jayalakshmipuram, Mysuru - 570012', 'Jayalakshmipuram', '6:15 AM - 7:00 AM', '[DEMO] Gate delivery box', true, now(), true, true),
+  ('Gowda', 'gowda.demo@example.com', '9845010005', '104', '5th Main, Yadavagiri', 'Mysuru', '570020', '104, 5th Main, Yadavagiri, Mysuru - 570020', 'Yadavagiri', '5:45 AM - 6:30 AM', '[DEMO] Hand over to security guard', true, now(), true, true),
+  ('Thomas', 'thomas.demo@example.com', '9845010006', '27', 'Adipampa Road, V.V. Mohalla', 'Mysuru', '570002', '27, Adipampa Road, V.V. Mohalla, Mysuru - 570002', 'VV Mohalla', '6:00 AM - 6:45 AM', '[DEMO] Front door hook', true, now(), true, true),
+  ('Bhat', 'bhat.demo@example.com', '9845010007', '63', '2nd Stage, Vijayanagar', 'Mysuru', '570017', '63, 2nd Stage, Vijayanagar, Mysuru - 570017', 'Vijayanagar', '6:30 AM - 7:15 AM', '[DEMO] Leave near shoe rack', true, now(), true, true),
+  ('Reddy', 'reddy.demo@example.com', '9845010008', '150', 'Gokulam Main Road', 'Mysuru', '570002', '150, Gokulam Main Road, Mysuru - 570002', 'Gokulam North', '5:30 AM - 6:15 AM', '[DEMO] Two 1L glass bottles', true, now(), true, true)
 on conflict (email) do update
 set
   name = excluded.name,
+  phone = excluded.phone,
+  house_number = excluded.house_number,
+  street_area = excluded.street_area,
+  city = excluded.city,
+  pin_code = excluded.pin_code,
   address = excluded.address,
   route_name = excluded.route_name,
+  terms_accepted = true,
   is_demo = true;
 
 -- 4. Subscriptions at Rs. 56 per litre

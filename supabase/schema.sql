@@ -57,15 +57,25 @@ create table public.customers (
   user_id uuid unique references public.profiles(id) on delete set null,
   name text not null,
   email text unique not null,
-  phone text not null default '',
+  phone text not null,
+  house_number text not null default '',
+  street_area text not null default '',
+  city text not null default 'Mysuru',
+  pin_code text not null default '570001',
   address text not null,
   route_name text not null default 'Gokulam North',
   delivery_slot text not null default '5:30 AM - 6:15 AM',
   delivery_note text not null default '',
+  terms_accepted boolean not null default true,
+  terms_accepted_at timestamptz,
   is_active boolean not null default true,
   is_demo boolean not null default false,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint uq_customers_phone unique (phone),
+  constraint chk_customers_phone_10digit check (phone ~ '^[6-9][0-9]{9}$'),
+  constraint chk_customers_pin_code_6digit check (pin_code ~ '^[0-9]{6}$'),
+  constraint chk_customers_name_format check (char_length(trim(name)) between 3 and 60 and name !~ '[0-9]')
 );
 
 -- ============================================================================
@@ -263,18 +273,15 @@ security definer
 set search_path = ''
 as $$
 begin
-  -- Allow server/SQL Editor (auth.uid() is null) or verified ADMIN to set any valid role
+  -- Server/SQL Editor (auth.uid() is null) or verified ADMIN can set any valid role
   if (select auth.uid()) is null or private.current_user_role() = 'ADMIN' then
     return new;
   end if;
 
-  -- Public users can self-register as CUSTOMER or DELIVERY_STAFF only (never ADMIN)
+  -- Public self-signup MUST always assign CUSTOMER role regardless of client input
   if tg_op = 'INSERT' then
-    if new.role not in ('CUSTOMER', 'DELIVERY_STAFF') then
-      new.role := 'CUSTOMER';
-    end if;
+    new.role := 'CUSTOMER';
   elsif tg_op = 'UPDATE' then
-    -- Users cannot change their own role once set
     new.role := old.role;
   end if;
   return new;
@@ -286,6 +293,92 @@ create trigger trg_guard_profile_role
   before insert or update on public.profiles
   for each row
   execute function private.guard_profile_role();
+
+-- Validate and normalize customer records on insert/update
+create or replace function private.validate_customer_record()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.name := regexp_replace(trim(coalesce(new.name, '')), '\s+', ' ', 'g');
+  new.email := lower(trim(coalesce(new.email, '')));
+  new.phone := trim(coalesce(new.phone, ''));
+  new.house_number := trim(coalesce(new.house_number, ''));
+  new.street_area := trim(coalesce(new.street_area, ''));
+  new.city := regexp_replace(trim(coalesce(new.city, '')), '\s+', ' ', 'g');
+  new.pin_code := trim(coalesce(new.pin_code, ''));
+
+  if char_length(new.name) < 3 or char_length(new.name) > 60 or new.name ~ '[0-9]' then
+    raise exception 'Full name must be 3-60 characters and cannot contain numbers.';
+  end if;
+  if new.email = '' or new.email !~ '^[^\s@]+@[^\s@]+\.[^\s@]{2,}$' then
+    raise exception 'Please enter a valid email address.';
+  end if;
+  if new.phone !~ '^[6-9][0-9]{9}$' then
+    raise exception 'Please enter a valid 10-digit Indian mobile number.';
+  end if;
+  if new.house_number = '' or new.street_area = '' or new.city = '' then
+    raise exception 'House/Flat number, Street/Area, and City are required.';
+  end if;
+  if new.pin_code !~ '^[0-9]{6}$' then
+    raise exception 'PIN Code must contain exactly 6 numeric digits.';
+  end if;
+  if tg_op = 'INSERT' and not new.terms_accepted and not coalesce(new.is_demo, false) then
+    raise exception 'Terms and Conditions must be accepted before signup.';
+  end if;
+
+  if trim(coalesce(new.address, '')) = '' then
+    new.address := new.house_number || ', ' || new.street_area || ', ' || new.city || ' - ' || new.pin_code;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_validate_customer_record on public.customers;
+create trigger trg_validate_customer_record
+  before insert or update on public.customers
+  for each row
+  execute function private.validate_customer_record();
+
+-- Duplicate email/phone pre-signup check without exposing personal data
+create or replace function public.check_signup_availability(p_email text, p_phone text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_phone text := trim(coalesce(p_phone, ''));
+  v_email_exists boolean := false;
+  v_phone_exists boolean := false;
+begin
+  if v_email <> '' then
+    select (
+      exists (select 1 from auth.users u where lower(u.email) = v_email)
+      or exists (select 1 from public.profiles p where lower(p.email) = v_email)
+      or exists (select 1 from public.customers c where lower(c.email) = v_email)
+    ) into v_email_exists;
+  end if;
+
+  if v_phone <> '' then
+    select exists (
+      select 1 from public.customers c where c.phone = v_phone
+    ) into v_phone_exists;
+  end if;
+
+  return jsonb_build_object(
+    'email_exists', v_email_exists,
+    'phone_exists', v_phone_exists
+  );
+end;
+$$;
+
+revoke all on function public.check_signup_availability(text, text) from public;
+grant execute on function public.check_signup_availability(text, text) to anon, authenticated;
 
 -- Enforce 15-day billing cycle approval and payment lifecycle rules in DB
 create or replace function private.guard_bill_lifecycle()
@@ -569,9 +662,9 @@ create policy "Users view own profile" on public.profiles
   for select to authenticated
   using ((select auth.uid()) = id);
 
-create policy "Users insert own profile on signup" on public.profiles
+create policy "Users insert own customer profile" on public.profiles
   for insert to authenticated
-  with check ((select auth.uid()) = id and role in ('CUSTOMER', 'DELIVERY_STAFF'));
+  with check ((select auth.uid()) = id and role = 'CUSTOMER');
 
 create policy "Users update own profile" on public.profiles
   for update to authenticated
