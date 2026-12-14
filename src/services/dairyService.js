@@ -225,7 +225,6 @@ export const dairyService = {
       supabase
         .from('deliveries')
         .select('*')
-        .eq('staff_id', staffRow.id)
         .order('delivery_date', { ascending: false }),
     ]);
 
@@ -268,6 +267,7 @@ export const dairyService = {
       const { data, error } = await supabase
         .from('deliveries')
         .update({
+          staff_id: staffId,
           status,
           quantity: finalQty,
           delivered_at: deliveredAt,
@@ -322,12 +322,12 @@ export const dairyService = {
     const { data, error } = await supabase
       .from('deliveries')
       .update({
+        staff_id: staffId,
         status: 'pending',
         quantity: Number(dailyQuantity || 1),
         delivered_at: null,
       })
       .eq('id', existingDeliveryId)
-      .eq('staff_id', staffId)
       .eq('delivery_date', deliveryDate)
       .in('status', ['completed', 'not_delivered'])
       .select('id');

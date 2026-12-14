@@ -25,9 +25,9 @@ function CowIcon() {
 }
 
 const ROLE_COLORS = {
-  ADMIN:          { bg: 'bg-green-700',  light: 'bg-green-50',  text: 'text-green-700',  badge: 'bg-green-100 text-green-800'  },
-  DELIVERY_STAFF: { bg: 'bg-teal-700',   light: 'bg-teal-50',   text: 'text-teal-700',   badge: 'bg-teal-100 text-teal-800'    },
-  CUSTOMER:       { bg: 'bg-emerald-700',light: 'bg-emerald-50',text: 'text-emerald-700',badge: 'bg-emerald-100 text-emerald-800'},
+  ADMIN:          { bg: 'bg-green-700',   light: 'bg-green-50',   hover: 'hover:bg-green-50 hover:text-green-700',     text: 'text-green-700',   badge: 'bg-green-100 text-green-800'    },
+  DELIVERY_STAFF: { bg: 'bg-teal-700',    light: 'bg-teal-50',    hover: 'hover:bg-teal-50 hover:text-teal-700',       text: 'text-teal-700',    badge: 'bg-teal-100 text-teal-800'      },
+  CUSTOMER:       { bg: 'bg-emerald-700', light: 'bg-emerald-50', hover: 'hover:bg-emerald-50 hover:text-emerald-700', text: 'text-emerald-700', badge: 'bg-emerald-100 text-emerald-800'},
 };
 
 export default function RoleLayout({ roleTitle, roleSubtitle, navItems, children }) {
@@ -83,7 +83,7 @@ export default function RoleLayout({ roleTitle, roleSubtitle, navItems, children
                   `flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-semibold transition-all ${
                     isActive
                       ? `${rc.bg} text-white shadow-md`
-                      : `text-gray-600 hover:${rc.light} hover:${rc.text}`
+                      : `text-gray-600 ${rc.hover}`
                   }`
                 }>
                 <Icon className="h-4 w-4 shrink-0" />

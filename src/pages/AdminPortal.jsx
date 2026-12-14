@@ -1005,13 +1005,6 @@ function AdminStaffPage({ data, onSuccess, onError, onReload }) {
             </tbody>
           </table>
         </div>
-
-        <PaginationBar
-          page={safePage}
-          totalPages={totalPages}
-          totalItems={filteredBills.length}
-          onPageChange={setPage}
-        />
       </div>
     </div>
   );
@@ -1020,6 +1013,24 @@ function AdminStaffPage({ data, onSuccess, onError, onReload }) {
 function AdminAssignmentsPage({ data, onSuccess, onError, onReload }) {
   const assignByCust = new Map(data.assignments.map((a) => [a.customer_id, a]));
   const [busyCustId, setBusyCustId] = useState(null);
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+
+  const filteredCustomers = data.customers.filter((c) => {
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return (
+      c.name.toLowerCase().includes(q) ||
+      c.address.toLowerCase().includes(q) ||
+      c.route_name.toLowerCase().includes(q)
+    );
+  });
+  const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / ADMIN_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedCustomers = filteredCustomers.slice(
+    (safePage - 1) * ADMIN_PAGE_SIZE,
+    safePage * ADMIN_PAGE_SIZE
+  );
 
   async function handleAssign(customerId, staffId) {
     setBusyCustId(customerId);
@@ -1037,12 +1048,29 @@ function AdminAssignmentsPage({ data, onSuccess, onError, onReload }) {
 
   return (
     <div className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs">
-      <h3 className="text-base font-bold text-slate-900">
-        Assign Customers to Delivery Staff
-      </h3>
-      <p className="text-xs text-slate-500">
-        Only assigned customers appear in each delivery staff member&apos;s portal
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-base font-bold text-slate-900">
+            Assign Customers to Delivery Staff ({filteredCustomers.length})
+          </h3>
+          <p className="text-xs text-slate-500">
+            Only assigned customers appear in each delivery staff member&apos;s portal
+          </p>
+        </div>
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search customer or route..."
+            className="rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs outline-none focus:border-green-500 focus:bg-white"
+          />
+        </div>
+      </div>
       <div className="mt-4 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
@@ -1100,6 +1128,13 @@ function AdminAssignmentsPage({ data, onSuccess, onError, onReload }) {
 function AdminSubscriptionsPage({ data, onSuccess, onError, onReload }) {
   const custById = new Map(data.customers.map((c) => [c.id, c]));
   const [busyCustId, setBusyCustId] = useState(null);
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(data.subscriptions.length / ADMIN_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedSubs = data.subscriptions.slice(
+    (safePage - 1) * ADMIN_PAGE_SIZE,
+    safePage * ADMIN_PAGE_SIZE
+  );
 
   async function handleToggleSub(sub) {
     setBusyCustId(sub.customer_id);
@@ -1159,7 +1194,7 @@ function AdminSubscriptionsPage({ data, onSuccess, onError, onReload }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {data.subscriptions.map((s) => (
+              {pagedSubs.map((s) => (
                 <tr key={s.id}>
                   <td className="py-3 pr-4 font-semibold text-slate-900">
                     {custById.get(s.customer_id)?.name || 'Customer'}
@@ -1231,7 +1266,7 @@ function AdminSubscriptionsPage({ data, onSuccess, onError, onReload }) {
         <PaginationBar
           page={safePage}
           totalPages={totalPages}
-          totalItems={filteredBills.length}
+          totalItems={data.subscriptions.length}
           onPageChange={setPage}
         />
       </div>
@@ -1268,6 +1303,7 @@ function AdminDeliveriesPage({ data, onSuccess, onError, onReload }) {
   const [dateFilter, setDateFilter] = useState(todayIsoDate());
   const [statusFilter, setStatusFilter] = useState('all');
   const [generating, setGenerating] = useState(false);
+  const [page, setPage] = useState(1);
 
   const custById = new Map(data.customers.map((c) => [c.id, c]));
   const staffById = new Map(data.deliveryStaff.map((s) => [s.id, s]));
@@ -1277,6 +1313,12 @@ function AdminDeliveriesPage({ data, onSuccess, onError, onReload }) {
     if (statusFilter !== 'all' && d.status !== statusFilter) return false;
     return true;
   });
+  const totalPages = Math.max(1, Math.ceil(filtered.length / ADMIN_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedDeliveries = filtered.slice(
+    (safePage - 1) * ADMIN_PAGE_SIZE,
+    safePage * ADMIN_PAGE_SIZE
+  );
 
   async function handleGenerateToday() {
     setGenerating(true);
@@ -1312,7 +1354,10 @@ function AdminDeliveriesPage({ data, onSuccess, onError, onReload }) {
         <div className="flex flex-wrap gap-2">
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
             className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold outline-none focus:border-green-500"
           >
             <option value="all">All Statuses</option>
@@ -1324,12 +1369,18 @@ function AdminDeliveriesPage({ data, onSuccess, onError, onReload }) {
           <input
             type="date"
             value={dateFilter === 'all' ? '' : dateFilter}
-            onChange={(e) => setDateFilter(e.target.value || 'all')}
+            onChange={(e) => {
+              setDateFilter(e.target.value || 'all');
+              setPage(1);
+            }}
             className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold outline-none focus:border-green-500"
           />
           <button
             type="button"
-            onClick={() => setDateFilter('all')}
+            onClick={() => {
+              setDateFilter('all');
+              setPage(1);
+            }}
             className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600"
           >
             All Dates
@@ -1358,7 +1409,7 @@ function AdminDeliveriesPage({ data, onSuccess, onError, onReload }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {filtered.slice(0, 50).map((d) => (
+            {pagedDeliveries.map((d) => (
               <tr key={d.id}>
                 <td className="py-3 pr-4 text-xs font-medium text-slate-700">
                   {d.delivery_date}
@@ -1394,7 +1445,7 @@ function AdminDeliveriesPage({ data, onSuccess, onError, onReload }) {
       <PaginationBar
         page={safePage}
         totalPages={totalPages}
-        totalItems={filteredCustomers.length}
+        totalItems={filtered.length}
         onPageChange={setPage}
       />
     </div>

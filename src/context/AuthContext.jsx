@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
@@ -31,6 +32,45 @@ export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState('');
+  const signingUpRef = useRef(false);
+
+  const ensureDeliveryStaffRow = useCallback(async ({ userId, fullName, email, phone, routeName }) => {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    // Try linking an existing pre-created delivery_staff row first (email match with user_id = null)
+    const { data: linked } = await supabase
+      .from('delivery_staff')
+      .update({
+        user_id: userId,
+        full_name: fullName,
+        phone: phone || '',
+        route_name: routeName || 'Gokulam North',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('email', cleanEmail)
+      .is('user_id', null)
+      .select('id');
+
+    if (linked && linked.length > 0) return;
+
+    const { data: existingOwn } = await supabase
+      .from('delivery_staff')
+      .select('id')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (existingOwn) return;
+
+    const { error: staffErr } = await supabase.from('delivery_staff').insert({
+      user_id: userId,
+      full_name: fullName,
+      email: cleanEmail,
+      phone: phone || '',
+      route_name: routeName || 'Gokulam North',
+      is_active: true,
+    });
+    if (staffErr && !staffErr.message.includes('duplicate')) {
+      throw new Error(staffErr.message);
+    }
+  }, []);
 
   const loadUserProfile = useCallback(async (user) => {
     if (!supabase || !user) {
@@ -53,10 +93,12 @@ export function AuthProvider({ children }) {
       return data;
     }
 
-    // Auto-provision CUSTOMER profile/customer/subscription on first login after email verification
+    // Auto-provision CUSTOMER or DELIVERY_STAFF profile on first login after email verification
     const meta = user.user_metadata || {};
+    const intendedRole =
+      meta.signup_role === 'DELIVERY_STAFF' ? 'DELIVERY_STAFF' : 'CUSTOMER';
     const fullName =
-      meta.full_name || user.email?.split('@')[0] || 'Customer';
+      meta.full_name || user.email?.split('@')[0] || (intendedRole === 'DELIVERY_STAFF' ? 'Delivery Staff' : 'Customer');
     const email = (user.email || '').toLowerCase();
     const phone = meta.phone || '';
     const address = meta.address || 'Update your delivery address in Profile';
@@ -64,7 +106,7 @@ export function AuthProvider({ children }) {
     const dailyQty =
       Number(meta.daily_quantity) > 0 ? Number(meta.daily_quantity) : 1.0;
 
-    // Public auto-provisioning ALWAYS forces CUSTOMER role (never ADMIN or DELIVERY_STAFF)
+    // Public auto-provisioning allows only CUSTOMER or DELIVERY_STAFF (trigger strictly blocks ADMIN)
     const { data: createdProfile, error: profErr } = await supabase
       .from('profiles')
       .upsert({
@@ -72,13 +114,25 @@ export function AuthProvider({ children }) {
         full_name: fullName,
         email,
         phone,
-        role: 'CUSTOMER',
+        role: intendedRole,
       })
       .select('id, full_name, email, phone, role')
       .single();
 
     if (profErr) {
       throw new Error(`Could not create profile: ${profErr.message}`);
+    }
+
+    if (createdProfile.role === 'DELIVERY_STAFF') {
+      await ensureDeliveryStaffRow({
+        userId: user.id,
+        fullName,
+        email,
+        phone,
+        routeName,
+      });
+      setProfile(createdProfile);
+      return createdProfile;
     }
 
     const { data: existingCust } = await supabase
@@ -125,7 +179,7 @@ export function AuthProvider({ children }) {
 
     setProfile(createdProfile);
     return createdProfile;
-  }, []);
+  }, [ensureDeliveryStaffRow]);
 
   const syncSession = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) {
@@ -162,6 +216,7 @@ export function AuthProvider({ children }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+      if (signingUpRef.current) return;
       setSession(nextSession);
       if (nextSession?.user) {
         try {
@@ -268,93 +323,98 @@ export function AuthProvider({ children }) {
     }
 
     const redirectTo = `${window.location.origin}/login`;
+    signingUpRef.current = true;
+    try {
+      const { data: authData, error: signUpErr } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          emailRedirectTo: redirectTo,
+          data: {
+            signup_role: 'CUSTOMER',
+            full_name: cleanName,
+            phone: cleanPhone,
+            address: cleanAddress,
+            route_name: routeName || 'Gokulam North',
+            daily_quantity: qty,
+          },
+        },
+      });
 
-    const { data: authData, error: signUpErr } = await supabase.auth.signUp({
-      email: cleanEmail,
-      password,
-      options: {
-        emailRedirectTo: redirectTo,
-        data: {
-          full_name: cleanName,
+      // Surface the exact Supabase error message so user knows what failed
+      if (signUpErr) {
+        if (signUpErr.message.toLowerCase().includes('email')) {
+          throw new Error(
+            `Email error: ${signUpErr.message}. Please check your email address or contact admin.`
+          );
+        }
+        throw new Error(signUpErr.message);
+      }
+
+      if (!authData.session || !authData.user) {
+        return {
+          needsEmailVerification: true,
+          message:
+            `Account created! A verification email has been sent to ${cleanEmail}. ` +
+            `Open your inbox, click the verification link, then come back here and sign in under Customer Login.`,
+        };
+      }
+
+      const userId = authData.user.id;
+
+      // Strictly enforce CUSTOMER role on public signup
+      const { error: profErr } = await supabase.from('profiles').upsert({
+        id: userId,
+        full_name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        role: 'CUSTOMER',
+      });
+      if (profErr) throw new Error(profErr.message);
+
+      const { data: priceSetting } = await supabase
+        .from('app_settings')
+        .select('numeric_value')
+        .eq('setting_key', 'milk_price')
+        .maybeSingle();
+      const milkPrice = Number(priceSetting?.numeric_value || DEFAULT_MILK_PRICE);
+
+      const { data: custRow, error: custErr } = await supabase
+        .from('customers')
+        .insert({
+          user_id: userId,
+          name: cleanName,
+          email: cleanEmail,
           phone: cleanPhone,
           address: cleanAddress,
           route_name: routeName || 'Gokulam North',
-          daily_quantity: qty,
-        },
-      },
-    });
+          is_active: true,
+        })
+        .select('id')
+        .single();
+      if (custErr) throw new Error(custErr.message);
 
-    // Surface the exact Supabase error message so user knows what failed
-    if (signUpErr) {
-      if (signUpErr.message.toLowerCase().includes('email')) {
-        throw new Error(
-          `Email error: ${signUpErr.message}. Please check your email address or contact admin.`
-        );
-      }
-      throw new Error(signUpErr.message);
-    }
+      const { error: subErr } = await supabase.from('subscriptions').insert({
+        customer_id: custRow.id,
+        milk_type: 'Fresh Farm Milk',
+        daily_quantity: qty,
+        milk_price: milkPrice,
+        status: 'active',
+      });
+      if (subErr) throw new Error(subErr.message);
 
-    if (!authData.session || !authData.user) {
+      // Sign out immediately — user must log in manually after signup
+      await supabase.auth.signOut();
+      setSession(null);
+      setProfile(null);
+
       return {
-        needsEmailVerification: true,
-        message:
-          `Account created! A verification email has been sent to ${cleanEmail}. ` +
-          `Open your Gmail inbox, click the verification link, then come back here and sign in under Customer Login.`,
+        needsEmailVerification: false,
+        message: 'Customer account created! Please sign in with your credentials.',
       };
+    } finally {
+      signingUpRef.current = false;
     }
-
-    const userId = authData.user.id;
-
-    // Strictly enforce CUSTOMER role on public signup
-    const { error: profErr } = await supabase.from('profiles').upsert({
-      id: userId,
-      full_name: cleanName,
-      email: cleanEmail,
-      phone: cleanPhone,
-      role: 'CUSTOMER',
-    });
-    if (profErr) throw new Error(profErr.message);
-
-    const { data: priceSetting } = await supabase
-      .from('app_settings')
-      .select('numeric_value')
-      .eq('setting_key', 'milk_price')
-      .maybeSingle();
-    const milkPrice = Number(priceSetting?.numeric_value || DEFAULT_MILK_PRICE);
-
-    const { data: custRow, error: custErr } = await supabase
-      .from('customers')
-      .insert({
-        user_id: userId,
-        name: cleanName,
-        email: cleanEmail,
-        phone: cleanPhone,
-        address: cleanAddress,
-        route_name: routeName || 'Gokulam North',
-        is_active: true,
-      })
-      .select('id')
-      .single();
-    if (custErr) throw new Error(custErr.message);
-
-    const { error: subErr } = await supabase.from('subscriptions').insert({
-      customer_id: custRow.id,
-      milk_type: 'Fresh Farm Milk',
-      daily_quantity: qty,
-      milk_price: milkPrice,
-      status: 'active',
-    });
-    if (subErr) throw new Error(subErr.message);
-
-    // Sign out immediately — user must log in manually after signup
-    await supabase.auth.signOut();
-    setSession(null);
-    setProfile(null);
-
-    return {
-      needsEmailVerification: false,
-      message: 'Customer account created! Please sign in with your credentials.',
-    };
   }
 
   async function signUpStaff({
@@ -384,55 +444,62 @@ export function AuthProvider({ children }) {
       throw new Error('Passwords do not match.');
     }
 
-    const { data: authData, error: signUpErr } = await supabase.auth.signUp({
-      email: cleanEmail,
-      password,
-      options: {
-        emailRedirectTo: `${window.location.origin}/login`,
-        data: {
-          full_name: cleanName,
-          phone: cleanPhone,
-          route_name: routeName || 'Gokulam North',
+    signingUpRef.current = true;
+    try {
+      const { data: authData, error: signUpErr } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          emailRedirectTo: `${window.location.origin}/login`,
+          data: {
+            signup_role: 'DELIVERY_STAFF',
+            full_name: cleanName,
+            phone: cleanPhone,
+            route_name: routeName || 'Gokulam North',
+          },
         },
-      },
-    });
-    if (signUpErr) throw new Error(signUpErr.message);
+      });
+      if (signUpErr) throw new Error(signUpErr.message);
 
-    if (!authData.session || !authData.user) {
-      return { needsEmailVerification: true };
+      if (!authData.session || !authData.user) {
+        return {
+          needsEmailVerification: true,
+          message: `Verification email sent to ${cleanEmail}. Verify your email, then sign in under Staff Login.`,
+        };
+      }
+
+      const userId = authData.user.id;
+
+      // Insert profile with DELIVERY_STAFF role
+      const { error: profErr } = await supabase.from('profiles').upsert({
+        id: userId,
+        full_name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        role: 'DELIVERY_STAFF',
+      });
+      if (profErr) throw new Error(profErr.message);
+
+      await ensureDeliveryStaffRow({
+        userId,
+        fullName: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        routeName,
+      });
+
+      // Sign out immediately — staff must log in manually after signup
+      await supabase.auth.signOut();
+      setSession(null);
+      setProfile(null);
+
+      return {
+        needsEmailVerification: false,
+        message: 'Staff account created! Sign in under Staff Login.',
+      };
+    } finally {
+      signingUpRef.current = false;
     }
-
-    const userId = authData.user.id;
-
-    // Insert profile with DELIVERY_STAFF role
-    const { error: profErr } = await supabase.from('profiles').upsert({
-      id: userId,
-      full_name: cleanName,
-      email: cleanEmail,
-      phone: cleanPhone,
-      role: 'DELIVERY_STAFF',
-    });
-    if (profErr) throw new Error(profErr.message);
-
-    // Insert delivery_staff row
-    const { error: staffErr } = await supabase.from('delivery_staff').insert({
-      user_id: userId,
-      full_name: cleanName,
-      email: cleanEmail,
-      phone: cleanPhone,
-      route_name: routeName || 'Gokulam North',
-      is_active: true,
-    });
-    if (staffErr && !staffErr.message.includes('duplicate')) {
-      throw new Error(staffErr.message);
-    }
-
-    // Sign out immediately — staff must log in manually after signup
-    await supabase.auth.signOut();
-    setSession(null);
-    setProfile(null);
-
-    return { needsEmailVerification: false };
   }
 
   async function signOut() {

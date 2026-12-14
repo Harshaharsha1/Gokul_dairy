@@ -316,9 +316,9 @@ create policy "Users view own profile" on public.profiles
   for select to authenticated
   using ((select auth.uid()) = id);
 
-create policy "Users insert own customer profile" on public.profiles
+create policy "Users insert own profile on signup" on public.profiles
   for insert to authenticated
-  with check ((select auth.uid()) = id and role = 'CUSTOMER');
+  with check ((select auth.uid()) = id and role in ('CUSTOMER', 'DELIVERY_STAFF'));
 
 create policy "Users update own profile" on public.profiles
   for update to authenticated
@@ -360,7 +360,7 @@ create policy "Staff view assigned customers only" on public.customers
     private.current_user_role() = 'DELIVERY_STAFF'
     and exists (
       select 1 from public.staff_assignments sa
-      where sa.customer_id = id
+      where sa.customer_id = public.customers.id
         and sa.staff_id = private.current_staff_id()
         and sa.is_active = true
     )
@@ -391,7 +391,7 @@ create policy "Staff view assigned customer subscriptions" on public.subscriptio
     private.current_user_role() = 'DELIVERY_STAFF'
     and exists (
       select 1 from public.staff_assignments sa
-      where sa.customer_id = customer_id
+      where sa.customer_id = public.subscriptions.customer_id
         and sa.staff_id = private.current_staff_id()
         and sa.is_active = true
     )
@@ -409,6 +409,14 @@ create policy "Staff view own staff profile" on public.delivery_staff
 
 create policy "Staff insert own profile on signup" on public.delivery_staff
   for insert to authenticated
+  with check (user_id = (select auth.uid()));
+
+create policy "Staff link own pre-created profile on signup" on public.delivery_staff
+  for update to authenticated
+  using (
+    user_id is null
+    and lower(email) = lower(coalesce((select auth.jwt() ->> 'email'), ''))
+  )
   with check (user_id = (select auth.uid()));
 
 create policy "Admins manage all delivery staff" on public.delivery_staff
@@ -438,7 +446,15 @@ create policy "Staff view assigned deliveries only" on public.deliveries
   for select to authenticated
   using (
     private.current_user_role() = 'DELIVERY_STAFF'
-    and staff_id = private.current_staff_id()
+    and (
+      staff_id = private.current_staff_id()
+      or exists (
+        select 1 from public.staff_assignments sa
+        where sa.customer_id = public.deliveries.customer_id
+          and sa.staff_id = private.current_staff_id()
+          and sa.is_active = true
+      )
+    )
   );
 
 create policy "Staff insert assigned deliveries" on public.deliveries
@@ -448,7 +464,7 @@ create policy "Staff insert assigned deliveries" on public.deliveries
     and staff_id = private.current_staff_id()
     and exists (
       select 1 from public.staff_assignments sa
-      where sa.customer_id = customer_id
+      where sa.customer_id = public.deliveries.customer_id
         and sa.staff_id = private.current_staff_id()
         and sa.is_active = true
     )
@@ -458,7 +474,15 @@ create policy "Staff update assigned deliveries only" on public.deliveries
   for update to authenticated
   using (
     private.current_user_role() = 'DELIVERY_STAFF'
-    and staff_id = private.current_staff_id()
+    and (
+      staff_id = private.current_staff_id()
+      or exists (
+        select 1 from public.staff_assignments sa
+        where sa.customer_id = public.deliveries.customer_id
+          and sa.staff_id = private.current_staff_id()
+          and sa.is_active = true
+      )
+    )
   )
   with check (
     private.current_user_role() = 'DELIVERY_STAFF'
@@ -490,7 +514,7 @@ create policy "Staff view pauses for assigned customers" on public.pauses
     private.current_user_role() = 'DELIVERY_STAFF'
     and exists (
       select 1 from public.staff_assignments sa
-      where sa.customer_id = customer_id
+      where sa.customer_id = public.pauses.customer_id
         and sa.staff_id = private.current_staff_id()
         and sa.is_active = true
     )

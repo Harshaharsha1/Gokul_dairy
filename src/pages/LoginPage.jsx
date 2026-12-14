@@ -111,8 +111,12 @@ export default function LoginPage() {
   async function handleCustomerSignup(e) {
     e.preventDefault(); reset(); setSubmitting(true);
     try {
-      await signUpCustomer(form);
-      setSuccessScreen({ title: 'Account Created!', body: `Welcome ${form.fullName}! Your account for ${form.email} is ready.`, role: 'CUSTOMER' });
+      const res = await signUpCustomer(form);
+      setSuccessScreen({
+        title: res?.needsEmailVerification ? 'Verify Your Email!' : 'Account Created!',
+        body: res?.message || `Welcome ${form.fullName}! Your account for ${form.email} is ready.`,
+        role: 'CUSTOMER',
+      });
       setForm({ fullName:'', phone:'', email:'', address:'', routeName:'Gokulam North', dailyQuantity:1, password:'', confirmPassword:'' });
       goTo('success');
     } catch (err) { setErrorMsg(err.message); }
@@ -121,8 +125,12 @@ export default function LoginPage() {
   async function handleStaffSignup(e) {
     e.preventDefault(); reset(); setSubmitting(true);
     try {
-      await signUpStaff(form);
-      setSuccessScreen({ title: 'Staff Account Created!', body: `Welcome ${form.fullName}! Your staff account for ${form.email} is ready.`, role: 'DELIVERY_STAFF' });
+      const res = await signUpStaff(form);
+      setSuccessScreen({
+        title: res?.needsEmailVerification ? 'Verify Your Email!' : 'Staff Account Created!',
+        body: res?.message || `Welcome ${form.fullName}! Your staff account for ${form.email} is ready.`,
+        role: 'DELIVERY_STAFF',
+      });
       setForm({ fullName:'', phone:'', email:'', address:'', routeName:'Gokulam North', dailyQuantity:1, password:'', confirmPassword:'' });
       goTo('success');
     } catch (err) { setErrorMsg(err.message); }
