@@ -121,6 +121,20 @@ function assertSupabase() {
   }
 }
 
+async function fetchAllRows(buildQuery, pageSize = 1000) {
+  const rows = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) throw new Error(error.message);
+    if (!data || data.length === 0) break;
+    rows.push(...data);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+  return rows;
+}
+
 export const dairyService = {
   // =========================================================================
   // CUSTOMER PORTAL (Strictly scoped by RLS to own records)
@@ -311,34 +325,42 @@ export const dairyService = {
       };
     }
 
-    const [assignRes, custRes, subRes, pauseRes, delRes] = await Promise.all([
-      supabase
-        .from('staff_assignments')
-        .select('*')
-        .eq('staff_id', staffRow.id)
-        .eq('is_active', true),
-      supabase.from('customers').select('*').eq('is_active', true),
-      supabase.from('subscriptions').select('*'),
-      supabase.from('pauses').select('*').eq('status', 'active'),
-      supabase
-        .from('deliveries')
-        .select('*')
-        .order('delivery_date', { ascending: false }),
+    const [
+      assignments,
+      customers,
+      subscriptions,
+      pauses,
+      deliveries,
+    ] = await Promise.all([
+      fetchAllRows(() =>
+        supabase
+          .from('staff_assignments')
+          .select('*')
+          .eq('staff_id', staffRow.id)
+          .eq('is_active', true)
+      ),
+      fetchAllRows(() =>
+        supabase.from('customers').select('*').eq('is_active', true)
+      ),
+      fetchAllRows(() => supabase.from('subscriptions').select('*')),
+      fetchAllRows(() =>
+        supabase.from('pauses').select('*').eq('status', 'active')
+      ),
+      fetchAllRows(() =>
+        supabase
+          .from('deliveries')
+          .select('*')
+          .order('delivery_date', { ascending: false })
+      ),
     ]);
-
-    if (assignRes.error) throw new Error(assignRes.error.message);
-    if (custRes.error) throw new Error(custRes.error.message);
-    if (subRes.error) throw new Error(subRes.error.message);
-    if (pauseRes.error) throw new Error(pauseRes.error.message);
-    if (delRes.error) throw new Error(delRes.error.message);
 
     return {
       staffProfile: staffRow,
-      assignments: assignRes.data || [],
-      customers: custRes.data || [],
-      subscriptions: subRes.data || [],
-      pauses: pauseRes.data || [],
-      deliveries: delRes.data || [],
+      assignments,
+      customers,
+      subscriptions,
+      pauses,
+      deliveries,
     };
   },
 
@@ -443,42 +465,56 @@ export const dairyService = {
     assertSupabase();
 
     const [
-      custRes,
-      subRes,
-      staffRes,
-      assignRes,
-      delRes,
-      pauseRes,
-      billsRes,
-      payRes,
+      customers,
+      subscriptions,
+      deliveryStaff,
+      assignments,
+      deliveries,
+      pauses,
+      bills,
+      payments,
       settingsRes,
     ] = await Promise.all([
-      supabase
-        .from('customers')
-        .select('*')
-        .order('created_at', { ascending: false }),
-      supabase.from('subscriptions').select('*'),
-      supabase
-        .from('delivery_staff')
-        .select('*')
-        .order('created_at', { ascending: false }),
-      supabase.from('staff_assignments').select('*').eq('is_active', true),
-      supabase
-        .from('deliveries')
-        .select('*')
-        .order('delivery_date', { ascending: false }),
-      supabase
-        .from('pauses')
-        .select('*')
-        .order('start_date', { ascending: false }),
-      supabase
-        .from('bills')
-        .select('*')
-        .order('billing_month', { ascending: false }),
-      supabase
-        .from('payments')
-        .select('*')
-        .order('paid_at', { ascending: false }),
+      fetchAllRows(() =>
+        supabase
+          .from('customers')
+          .select('*')
+          .order('created_at', { ascending: false })
+      ),
+      fetchAllRows(() => supabase.from('subscriptions').select('*')),
+      fetchAllRows(() =>
+        supabase
+          .from('delivery_staff')
+          .select('*')
+          .order('created_at', { ascending: false })
+      ),
+      fetchAllRows(() =>
+        supabase.from('staff_assignments').select('*').eq('is_active', true)
+      ),
+      fetchAllRows(() =>
+        supabase
+          .from('deliveries')
+          .select('*')
+          .order('delivery_date', { ascending: false })
+      ),
+      fetchAllRows(() =>
+        supabase
+          .from('pauses')
+          .select('*')
+          .order('start_date', { ascending: false })
+      ),
+      fetchAllRows(() =>
+        supabase
+          .from('bills')
+          .select('*')
+          .order('billing_month', { ascending: false })
+      ),
+      fetchAllRows(() =>
+        supabase
+          .from('payments')
+          .select('*')
+          .order('paid_at', { ascending: false })
+      ),
       supabase
         .from('app_settings')
         .select('numeric_value')
@@ -486,29 +522,17 @@ export const dairyService = {
         .maybeSingle(),
     ]);
 
-    for (const res of [
-      custRes,
-      subRes,
-      staffRes,
-      assignRes,
-      delRes,
-      pauseRes,
-      billsRes,
-      payRes,
-      settingsRes,
-    ]) {
-      if (res.error) throw new Error(res.error.message);
-    }
+    if (settingsRes.error) throw new Error(settingsRes.error.message);
 
     return {
-      customers: custRes.data || [],
-      subscriptions: subRes.data || [],
-      deliveryStaff: staffRes.data || [],
-      assignments: assignRes.data || [],
-      deliveries: delRes.data || [],
-      pauses: pauseRes.data || [],
-      bills: billsRes.data || [],
-      payments: payRes.data || [],
+      customers,
+      subscriptions,
+      deliveryStaff,
+      assignments,
+      deliveries,
+      pauses,
+      bills,
+      payments,
       milkPrice: Number(settingsRes.data?.numeric_value || DEFAULT_MILK_PRICE),
     };
   },

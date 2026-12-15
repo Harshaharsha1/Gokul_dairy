@@ -340,3 +340,190 @@ update public.delivery_staff ds
 set user_id = p.id
 from public.profiles p
 where lower(ds.email) = lower(p.email) and ds.user_id is null;
+
+-- 10. Expand Demo Fleet to 180 Daily Households & Backfill Daily Deliveries
+do $$
+declare
+  v_first_names text[] := array[
+    'Aarav', 'Aditi', 'Ananya', 'Arjun', 'Bhavana', 'Chetan', 'Deepak', 'Divya', 'Ganesh', 'Harini',
+    'Karthik', 'Kavya', 'Mahesh', 'Meera', 'Nikhil', 'Pooja', 'Pranav', 'Priya', 'Raghav', 'Sneha'
+  ];
+  v_last_names text[] := array[
+    'Kulkarni', 'Shetty', 'Nair', 'Deshpande', 'Joshi', 'Hegde', 'Kamath', 'Menon', 'Raju',
+    'Murthy', 'Prasad', 'Acharya', 'Narasimhan', 'Patil', 'Bhatia', 'Shastri', 'Verma', 'Nayak'
+  ];
+  v_initials text[] := array['K.', 'M.', 'N.', 'P.', 'R.', 'S.', 'V.', 'A.', 'B.', 'D.'];
+  v_routes text[] := array['Vijayanagar', 'Gokulam North', 'VV Mohalla', 'Jayalakshmipuram', 'Yadavagiri'];
+  v_pins text[] := array['570017', '570002', '570002', '570012', '570020'];
+  v_slots text[] := array['5:30 AM - 6:15 AM', '6:00 AM - 6:45 AM', '6:30 AM - 7:15 AM'];
+  v_staff_ids uuid[];
+  v_staff_count integer;
+  v_idx integer;
+  v_fn text;
+  v_ln text;
+  v_init text;
+  v_full_name text;
+  v_email text;
+  v_phone text;
+  v_route text;
+  v_pin text;
+  v_house text;
+  v_street text;
+  v_addr text;
+  v_qty numeric(6,2);
+  v_sub_status text;
+  v_cust_id uuid;
+  v_d date;
+  v_hash integer;
+begin
+  select array_agg(id order by created_at asc)
+  into v_staff_ids
+  from public.delivery_staff
+  where is_active = true;
+
+  v_staff_count := coalesce(array_length(v_staff_ids, 1), 0);
+
+  for v_idx in 10..180 loop
+    v_fn := v_first_names[((v_idx - 1) % array_length(v_first_names, 1)) + 1];
+    v_ln := v_last_names[(((v_idx - 1) / 3) % array_length(v_last_names, 1)) + 1];
+    v_init := v_initials[((v_idx - 1) % array_length(v_initials, 1)) + 1];
+    v_full_name := v_fn || ' ' || v_init || ' ' || v_ln;
+    v_email := 'household' || lpad(v_idx::text, 3, '0') || '@demo.gokula.in';
+    v_phone := '98452' || lpad(v_idx::text, 5, '0');
+
+    v_route := v_routes[((v_idx - 1) % array_length(v_routes, 1)) + 1];
+    v_pin := v_pins[((v_idx - 1) % array_length(v_pins, 1)) + 1];
+    v_house := '#' || (100 + v_idx)::text;
+    v_street := (((v_idx - 1) % 12) + 1)::text || 'th Cross, ' || v_route;
+    v_addr := v_house || ', ' || v_street || ', Mysuru - ' || v_pin;
+
+    v_qty := case (v_idx % 4)
+      when 0 then 2.0
+      when 1 then 1.0
+      when 2 then 0.5
+      else 1.5
+    end;
+    v_sub_status := case when (v_idx % 28 = 0) then 'paused' else 'active' end;
+
+    insert into public.customers (
+      name, email, phone, house_number, street_area, city, pin_code,
+      address, route_name, delivery_slot, delivery_note,
+      terms_accepted, terms_accepted_at, is_active, is_demo
+    )
+    values (
+      v_full_name, v_email, v_phone, v_house, v_street, 'Mysuru', v_pin,
+      v_addr, v_route, v_slots[((v_idx - 1) % 3) + 1],
+      '[DEMO] Morning doorstep milk delivery',
+      true, now(), true, true
+    )
+    on conflict (email) do nothing
+    returning id into v_cust_id;
+
+    if v_cust_id is null then
+      select id into v_cust_id from public.customers where email = v_email limit 1;
+    end if;
+
+    if v_cust_id is not null then
+      insert into public.subscriptions (customer_id, milk_type, daily_quantity, milk_price, status)
+      values (v_cust_id, 'Fresh Farm Milk', v_qty, 56.00, v_sub_status)
+      on conflict (customer_id) do nothing;
+
+      if v_sub_status = 'paused' then
+        insert into public.pauses (customer_id, start_date, end_date, reason, status, is_demo)
+        select v_cust_id, date '2026-12-13', date '2026-12-17', '[DEMO] Family travel', 'active', true
+        where not exists (
+          select 1 from public.pauses p
+          where p.customer_id = v_cust_id and p.start_date = date '2026-12-13'
+        );
+      end if;
+
+      if v_staff_count > 0 then
+        insert into public.staff_assignments (customer_id, staff_id, is_active)
+        values (v_cust_id, v_staff_ids[((v_idx - 1) % v_staff_count) + 1], true)
+        on conflict (customer_id) do nothing;
+      end if;
+    end if;
+  end loop;
+
+  for v_cust_id, v_qty in
+    select c.id, coalesce(s.daily_quantity, 1.0)
+    from public.customers c
+    left join public.subscriptions s on s.customer_id = c.id
+    where c.is_active = true
+  loop
+    v_hash := abs(hashtext(v_cust_id::text));
+    for v_idx in 0..14 loop
+      v_d := date '2026-12-01' + v_idx;
+
+      if exists (
+        select 1 from public.pauses p
+        where p.customer_id = v_cust_id
+          and p.status = 'active'
+          and v_d between p.start_date and p.end_date
+      ) then
+        insert into public.deliveries (
+          customer_id, staff_id, delivery_date, quantity, unit_price, status, notes, is_demo
+        )
+        select
+          v_cust_id, sa.staff_id, v_d, 0, 56.00, 'paused', '[DEMO] Delivery paused by household', true
+        from (
+          select staff_id from public.staff_assignments where customer_id = v_cust_id and is_active = true limit 1
+        ) sa
+        right join (select 1) x on true
+        on conflict (customer_id, delivery_date) do nothing;
+
+      elsif v_d < date '2026-12-15' then
+        if ((v_hash + v_idx * 7) % 35) = 0 then
+          insert into public.deliveries (
+            customer_id, staff_id, delivery_date, quantity, unit_price, status, notes, is_demo
+          )
+          select
+            v_cust_id, sa.staff_id, v_d, 0, 56.00, 'not_delivered', '[DEMO] Gate locked / unavailable', true
+          from (
+            select staff_id from public.staff_assignments where customer_id = v_cust_id and is_active = true limit 1
+          ) sa
+          right join (select 1) x on true
+          on conflict (customer_id, delivery_date) do nothing;
+        else
+          insert into public.deliveries (
+            customer_id, staff_id, delivery_date, quantity, unit_price, status, delivered_at, notes, is_demo
+          )
+          select
+            v_cust_id, sa.staff_id, v_d, v_qty, 56.00, 'completed',
+            (v_d::text || ' 06:25:00+05:30')::timestamptz, '[DEMO] Delivered', true
+          from (
+            select staff_id from public.staff_assignments where customer_id = v_cust_id and is_active = true limit 1
+          ) sa
+          right join (select 1) x on true
+          on conflict (customer_id, delivery_date) do nothing;
+        end if;
+
+      else
+        if (v_hash % 9) < 7 then
+          insert into public.deliveries (
+            customer_id, staff_id, delivery_date, quantity, unit_price, status, delivered_at, notes, is_demo
+          )
+          select
+            v_cust_id, sa.staff_id, v_d, v_qty, 56.00, 'completed',
+            (v_d::text || ' 06:18:00+05:30')::timestamptz, '[DEMO] Early morning batch delivered', true
+          from (
+            select staff_id from public.staff_assignments where customer_id = v_cust_id and is_active = true limit 1
+          ) sa
+          right join (select 1) x on true
+          on conflict (customer_id, delivery_date) do nothing;
+        else
+          insert into public.deliveries (
+            customer_id, staff_id, delivery_date, quantity, unit_price, status, notes, is_demo
+          )
+          select
+            v_cust_id, sa.staff_id, v_d, v_qty, 56.00, 'pending', '[DEMO] Scheduled for morning route', true
+          from (
+            select staff_id from public.staff_assignments where customer_id = v_cust_id and is_active = true limit 1
+          ) sa
+          right join (select 1) x on true
+          on conflict (customer_id, delivery_date) do nothing;
+        end if;
+      end if;
+    end loop;
+  end loop;
+end $$;
