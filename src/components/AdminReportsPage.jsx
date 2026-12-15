@@ -15,6 +15,7 @@ import {
   extractBillingPeriods,
 } from '../utils/billingCalculator';
 import { todayIsoDate } from '../services/dairyService';
+import { downloadCsvFile, formatCsvTimestamp } from '../utils/csvExport';
 
 const REPORT_TABS = [
   { id: 'daily', label: 'Daily Delivery', icon: CalendarDays },
@@ -25,19 +26,6 @@ const REPORT_TABS = [
   { id: 'missed', label: 'Missed Deliveries', icon: XCircle },
   { id: 'paused', label: 'Paused Deliveries', icon: PauseCircle },
 ];
-
-function downloadCsvFile(filename, header, rows) {
-  const csv = [header, ...rows]
-    .map((r) => r.map((v) => `"${String(v ?? '').replaceAll('"', '""')}"`).join(','))
-    .join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 export default function AdminReportsPage({
   data,
@@ -234,7 +222,7 @@ export default function AdminReportsPage({
     } else if (activeTab === 'fifteen_day') {
       downloadCsvFile(
         `15day-billing-report-${selectedMonthKey}-c${selectedCycle}.csv`,
-        ['Customer', 'Period', 'Completed Days', 'Paused Days', 'Missed Days', 'Litres', 'Amount', 'Status'],
+        ['Customer', 'Period', 'Completed Days', 'Paused Days', 'Missed Days', 'Litres', 'Amount', 'Status', 'Approved', 'Approved By', 'Approved At', 'Paid By', 'Paid At'],
         fifteenDayBills.map((b) => [
           b.customerName,
           b.periodLabel,
@@ -244,6 +232,11 @@ export default function AdminReportsPage({
           b.totalLitres,
           b.totalAmount,
           b.statusLabel,
+          b.paymentStatus === 'approved' || b.paymentStatus === 'paid' ? 'Yes' : 'No',
+          b.approvedByName || '',
+          formatCsvTimestamp(b.approvedAt),
+          b.paidByName || '',
+          formatCsvTimestamp(b.paidAt),
         ])
       );
     } else if (activeTab === 'monthly_billing') {

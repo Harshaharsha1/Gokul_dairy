@@ -39,6 +39,7 @@ import {
   extractBillingPeriods,
   getCycleForDate,
 } from '../utils/billingCalculator';
+import { downloadCsvFile, formatCsvTimestamp } from '../utils/csvExport';
 
 const ADMIN_PAGE_SIZE = 25;
 
@@ -102,8 +103,10 @@ export default function AdminPortal() {
   const [selectedMonthKey, setSelectedMonthKey] = useState(currentPeriod.monthKey);
   const [selectedCycle, setSelectedCycle] = useState(currentPeriod.cycle);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setErrorMsg('');
     try {
       const res = await dairyService.fetchAdminPortal();
@@ -111,7 +114,9 @@ export default function AdminPortal() {
     } catch (err) {
       setErrorMsg(err.message || 'Failed to load admin portal.');
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -1660,10 +1665,10 @@ function AdminBillingPage({
         adminUserId,
         adminName,
       });
+      await onReload({ silent: true });
       onSuccess(
-        `Approved ₹${bill.totalAmount.toLocaleString('en-IN')} bill for ${bill.customerName} (${bill.periodLabel}). You can now Mark as Paid when payment is received.`
+        `Approved ₹${bill.totalAmount.toLocaleString('en-IN')} bill for ${bill.customerName} (${bill.periodLabel}). Report CSV is updated and ready to download.`
       );
-      await onReload();
     } catch (err) {
       onError(err.message);
     } finally {
@@ -1682,8 +1687,10 @@ function AdminBillingPage({
         recordedBy: adminUserId,
         adminName,
       });
-      onSuccess(`Marked bill as Paid (₹${bill.totalAmount.toLocaleString('en-IN')}) for ${bill.customerName}.`);
-      await onReload();
+      await onReload({ silent: true });
+      onSuccess(
+        `Marked bill as Paid (₹${bill.totalAmount.toLocaleString('en-IN')}) for ${bill.customerName}. Report CSV is updated.`
+      );
     } catch (err) {
       onError(err.message);
     } finally {
@@ -1691,7 +1698,11 @@ function AdminBillingPage({
     }
   }
 
-  function exportCsv() {
+  function exportCsv(onlyApproved = false) {
+    const sourceBills = onlyApproved
+      ? monthlyBills.filter((b) => b.paymentStatus === 'approved' || b.paymentStatus === 'paid')
+      : monthlyBills;
+
     const header = [
       'Customer',
       'Billing Period',
@@ -1703,12 +1714,13 @@ function AdminBillingPage({
       'Milk Price',
       'Total Amount',
       'Billing Status',
+      'Approved',
       'Approved By',
       'Approved At',
       'Paid By',
       'Paid At',
     ];
-    const rows = monthlyBills.map((b) => [
+    const rows = sourceBills.map((b) => [
       b.customerName,
       b.periodLabel,
       `${b.periodStart} to ${b.periodEnd}`,
@@ -1719,21 +1731,20 @@ function AdminBillingPage({
       b.milkPrice,
       b.totalAmount,
       b.statusLabel,
+      b.paymentStatus === 'approved' || b.paymentStatus === 'paid' ? 'Yes' : 'No',
       b.approvedByName || '',
-      b.approvedAt || '',
+      formatCsvTimestamp(b.approvedAt),
       b.paidByName || '',
-      b.paidAt || '',
+      formatCsvTimestamp(b.paidAt),
     ]);
-    const csv = [header, ...rows]
-      .map((r) => r.map((v) => `"${String(v ?? '').replaceAll('"', '""')}"`).join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `gokula-bills-${selectedMonthKey}-cycle${selectedCycle}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const suffix = onlyApproved ? 'approved' : 'all';
+    const filename = `gokula-bills-${selectedMonthKey}-cycle${selectedCycle}-${suffix}.csv`;
+    downloadCsvFile(filename, header, rows);
+    const approvedCount = sourceBills.filter((b) => b.paymentStatus === 'approved').length;
+    const paidCount = sourceBills.filter((b) => b.paymentStatus === 'paid').length;
+    onSuccess(
+      `Downloaded ${filename} (${sourceBills.length} rows: ${approvedCount} Approved, ${paidCount} Paid).`
+    );
   }
 
   return (
@@ -1817,11 +1828,19 @@ function AdminBillingPage({
             </button>
             <button
               type="button"
-              onClick={exportCsv}
-              className="inline-flex items-center gap-1 rounded-xl border border-green-200 bg-green-50 px-3 py-1.5 text-xs font-semibold text-green-700"
+              onClick={() => exportCsv(false)}
+              className="inline-flex items-center gap-1 rounded-xl border border-green-200 bg-green-50 px-3 py-1.5 text-xs font-semibold text-green-700 hover:bg-green-100"
             >
               <Download className="h-3.5 w-3.5" />
               Report CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => exportCsv(true)}
+              className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Approved CSV
             </button>
           </div>
         </div>
