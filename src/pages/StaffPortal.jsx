@@ -15,6 +15,8 @@ import {
   Droplets,
   Search,
   RotateCcw,
+  CalendarDays,
+  PlusCircle,
 } from 'lucide-react';
 import RoleLayout from '../components/RoleLayout';
 import StatCard from '../components/StatCard';
@@ -55,32 +57,89 @@ export default function StaffPortal() {
   }, [loadData]);
 
   const today = todayIsoDate();
+  const [selectedDate, setSelectedDate] = useState(today);
 
-  // Combine assigned customers + today's delivery record + pause status
+  // Upcoming/today extra milk requests (delivery quantity > base subscription or tagged Extra)
+  const upcomingExtraRequests = useMemo(() => {
+    if (!data?.staffProfile) return [];
+    const custById = new Map(data.customers.map((c) => [c.id, c]));
+    const subByCust = new Map(data.subscriptions.map((s) => [s.customer_id, s]));
+
+    return data.deliveries
+      .filter((d) => {
+        if (d.delivery_date < today) return false;
+        const cust = custById.get(d.customer_id);
+        if (!cust) return false;
+        const sub = subByCust.get(d.customer_id);
+        const baseQty = Number(sub?.daily_quantity || 1);
+        const extraQty = Number((Number(d.quantity || 0) - baseQty).toFixed(2));
+        const hasExtraNote = String(d.notes || '').toLowerCase().includes('extra');
+        return extraQty > 0 || hasExtraNote;
+      })
+      .map((d) => {
+        const cust = custById.get(d.customer_id);
+        const sub = subByCust.get(d.customer_id);
+        const baseQty = Number(sub?.daily_quantity || 1);
+        const scheduledQty = Number(d.quantity || baseQty);
+        const extraQty = Math.max(0, Number((scheduledQty - baseQty).toFixed(2)));
+        return {
+          id: d.id,
+          customerId: cust.id,
+          customerName: cust.name,
+          address: cust.address,
+          deliveryDate: d.delivery_date,
+          baseQuantity: baseQty,
+          extraQuantity: extraQty,
+          totalQuantity: scheduledQty,
+          status: d.status,
+          notes: d.notes || '',
+        };
+      })
+      .sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate));
+  }, [data, today]);
+
+  const extraByCustomerId = useMemo(() => {
+    const map = new Map();
+    upcomingExtraRequests.forEach((req) => {
+      if (!map.has(req.customerId)) map.set(req.customerId, []);
+      map.get(req.customerId).push(req);
+    });
+    return map;
+  }, [upcomingExtraRequests]);
+
+  // Combine assigned customers + selected date's delivery record + pause status
   const todayStops = useMemo(() => {
     if (!data?.staffProfile) return [];
     const subByCust = new Map(
       data.subscriptions.map((s) => [s.customer_id, s])
     );
-    const delByCustToday = new Map(
+    const delByCustForDate = new Map(
       data.deliveries
-        .filter((d) => d.delivery_date === today)
+        .filter((d) => d.delivery_date === selectedDate)
         .map((d) => [d.customer_id, d])
     );
 
     return data.customers.map((customer) => {
       const sub = subByCust.get(customer.id);
-      const del = delByCustToday.get(customer.id);
+      const del = delByCustForDate.get(customer.id);
       const activePause = data.pauses.find(
         (p) =>
           p.customer_id === customer.id &&
-          today >= p.start_date &&
-          today <= p.end_date
+          selectedDate >= p.start_date &&
+          selectedDate <= p.end_date
       );
       const isPaused = sub?.status === 'paused' || Boolean(activePause);
 
       let status = del?.status || (isPaused ? 'paused' : 'pending');
       if (isPaused && status === 'pending') status = 'paused';
+
+      const baseQuantity = Number(sub?.daily_quantity || 1);
+      const scheduledQuantity =
+        del && Number(del.quantity) > 0 ? Number(del.quantity) : baseQuantity;
+      const extraQuantity = Math.max(
+        0,
+        Number((scheduledQuantity - baseQuantity).toFixed(2))
+      );
 
       return {
         customerId: customer.id,
@@ -89,15 +148,18 @@ export default function StaffPortal() {
         phone: customer.phone,
         route: customer.route_name,
         slot: customer.delivery_slot,
-        note: customer.delivery_note,
-        dailyQuantity: Number(sub?.daily_quantity || 1),
+        note: del?.notes || customer.delivery_note,
+        baseQuantity,
+        extraQuantity,
+        dailyQuantity: scheduledQuantity,
         unitPrice: Number(sub?.milk_price || 56),
         existingDeliveryId: del?.id || null,
         status,
         pauseReason: activePause?.reason || '',
+        upcomingExtras: extraByCustomerId.get(customer.id) || [],
       };
     });
-  }, [data, today]);
+  }, [data, selectedDate, extraByCustomerId]);
 
   const activeStops = todayStops.filter((s) => s.status !== 'paused');
   const pausedStops = todayStops.filter((s) => s.status === 'paused');
@@ -114,14 +176,14 @@ export default function StaffPortal() {
         existingDeliveryId: stop.existingDeliveryId,
         customerId: stop.customerId,
         staffId: data.staffProfile.id,
-        deliveryDate: today,
+        deliveryDate: selectedDate,
         quantity: stop.dailyQuantity,
         unitPrice: stop.unitPrice,
         status: nextStatus,
         notes: stop.note,
       });
       setSuccessMsg(
-        `Saved ${stop.customerName} (${today}) as ${
+        `Saved ${stop.customerName} (${selectedDate}) as ${
           nextStatus === 'completed' ? 'Completed' : 'Not Delivered'
         }.`
       );
@@ -142,10 +204,10 @@ export default function StaffPortal() {
       await dairyService.resetStaffDeliveryStatus({
         existingDeliveryId: stop.existingDeliveryId,
         staffId: data.staffProfile.id,
-        deliveryDate: today,
+        deliveryDate: selectedDate,
         dailyQuantity: stop.dailyQuantity,
       });
-      setSuccessMsg(`Reset ${stop.customerName} (${today}) back to Pending.`);
+      setSuccessMsg(`Reset ${stop.customerName} (${selectedDate}) back to Pending.`);
       await loadData();
     } catch (err) {
       setErrorMsg(err.message);
@@ -222,6 +284,9 @@ export default function StaffPortal() {
                 completedStops={completedStops}
                 pendingStops={pendingStops}
                 pausedStops={pausedStops}
+                selectedDate={selectedDate}
+                onDateChange={setSelectedDate}
+                upcomingExtraRequests={upcomingExtraRequests}
                 submittingId={submittingId}
                 onMarkStatus={handleMarkStatus}
                 onResetStatus={handleResetStatus}
@@ -233,6 +298,9 @@ export default function StaffPortal() {
             element={
               <StaffDeliveriesPage
                 stops={activeStops}
+                selectedDate={selectedDate}
+                onDateChange={setSelectedDate}
+                upcomingExtraRequests={upcomingExtraRequests}
                 submittingId={submittingId}
                 onMarkStatus={handleMarkStatus}
                 onResetStatus={handleResetStatus}
@@ -254,12 +322,76 @@ export default function StaffPortal() {
   );
 }
 
+function UpcomingExtraRequestsBanner({
+  requests,
+  selectedDate,
+  onSelectDate,
+}) {
+  if (!requests || requests.length === 0) return null;
+  return (
+    <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-4 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <PlusCircle className="h-4 w-4 text-amber-700 shrink-0" />
+          <h3 className="text-sm font-bold text-amber-950">
+            Special Extra Milk Requests ({requests.length})
+          </h3>
+        </div>
+        <span className="text-[11px] font-semibold text-amber-800">
+          Scheduled customer add-on quantities
+        </span>
+      </div>
+      <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+        {requests.map((req) => (
+          <div
+            key={req.id}
+            className="flex flex-col justify-between gap-2 rounded-xl border border-amber-200 bg-white p-3 sm:flex-row sm:items-center"
+          >
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-bold text-slate-900">{req.customerName}</p>
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                  +{req.extraQuantity} L Extra
+                </span>
+                <span className="rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-800">
+                  Total {req.totalQuantity} L
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Date: <strong>{req.deliveryDate}</strong> • Base {req.baseQuantity} L + {req.extraQuantity} L Extra
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{req.address}</p>
+              {req.notes && (
+                <p className="mt-1 text-[11px] font-medium text-amber-800">{req.notes}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectDate(req.deliveryDate)}
+              className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                selectedDate === req.deliveryDate
+                  ? 'bg-green-700 text-white'
+                  : 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              {selectedDate === req.deliveryDate ? `Viewing ${req.deliveryDate}` : `Open ${req.deliveryDate} →`}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function StaffHome({
   staffProfile,
   activeStops,
   completedStops,
   pendingStops,
   pausedStops,
+  selectedDate,
+  onDateChange,
+  upcomingExtraRequests,
   submittingId,
   onMarkStatus,
   onResetStatus,
@@ -276,13 +408,19 @@ function StaffHome({
             Hello, {staffProfile.full_name}
           </h2>
           <p className="text-xs text-slate-500">
-            Assigned Route: {staffProfile.route_name} • {todayIsoDate()}
+            Assigned Route: {staffProfile.route_name} • Viewing: {selectedDate}
           </p>
         </div>
         <span className="w-fit rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800">
           {finishedStops} / {activeStops.length} Stops Completed ({pct}%)
         </span>
       </div>
+
+      <UpcomingExtraRequestsBanner
+        requests={upcomingExtraRequests}
+        selectedDate={selectedDate}
+        onSelectDate={onDateChange}
+      />
 
       <div className="rounded-2xl border border-green-100 bg-white p-4 shadow-xs">
         <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
@@ -330,6 +468,9 @@ function StaffHome({
 
       <StaffDeliveriesPage
         stops={activeStops}
+        selectedDate={selectedDate}
+        onDateChange={onDateChange}
+        upcomingExtraRequests={upcomingExtraRequests}
         submittingId={submittingId}
         onMarkStatus={onMarkStatus}
         onResetStatus={onResetStatus}
@@ -338,9 +479,21 @@ function StaffHome({
   );
 }
 
-function StaffDeliveriesPage({ stops, submittingId, onMarkStatus, onResetStatus }) {
+function StaffDeliveriesPage({
+  stops,
+  selectedDate,
+  onDateChange,
+  upcomingExtraRequests = [],
+  submittingId,
+  onMarkStatus,
+  onResetStatus,
+}) {
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const today = todayIsoDate();
+  const specialDates = Array.from(
+    new Set([today, ...upcomingExtraRequests.map((r) => r.deliveryDate)])
+  );
 
   const filtered = stops.filter((s) => {
     if (filter !== 'all' && s.status !== filter) return false;
@@ -360,11 +513,34 @@ function StaffDeliveriesPage({ stops, submittingId, onMarkStatus, onResetStatus 
       <div className="flex flex-col justify-between gap-3 rounded-2xl border border-green-100 bg-white p-4 shadow-xs lg:flex-row lg:items-center">
         <div>
           <h3 className="text-base font-bold text-slate-900">
-            Today&apos;s Delivery List ({todayIsoDate()})
+            Delivery List ({selectedDate})
           </h3>
           <p className="text-xs text-slate-500">
-            Mark each stop as Completed or Not Delivered (duplicate entries blocked)
+            Mark each stop as Completed or Not Delivered (switch date for scheduled extra milk requests)
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {specialDates.map((dt) => (
+              <button
+                key={dt}
+                type="button"
+                onClick={() => onDateChange(dt)}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                  selectedDate === dt
+                    ? 'bg-green-700 text-white'
+                    : 'border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                }`}
+              >
+                <CalendarDays className="h-3 w-3" />
+                {dt === today ? `Today (${dt})` : `${dt} (+Extra)`}
+              </button>
+            ))}
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => e.target.value && onDateChange(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 outline-none focus:border-green-500"
+            />
+          </div>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="relative">
@@ -434,13 +610,23 @@ function StaffDeliveriesPage({ stops, submittingId, onMarkStatus, onResetStatus 
                         {stop.address}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-1.5 text-right">
+                    <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-1.5 text-right shrink-0">
                       <p className="text-base font-extrabold text-green-800">
                         {stop.dailyQuantity} L
                       </p>
-                      <p className="text-[10px] text-green-700">Daily Qty</p>
+                      <p className="text-[10px] text-green-700">
+                        {stop.extraQuantity > 0
+                          ? `Base ${stop.baseQuantity}L + ${stop.extraQuantity}L Extra`
+                          : 'Daily Qty'}
+                      </p>
                     </div>
                   </div>
+
+                  {stop.extraQuantity > 0 && (
+                    <div className="mt-2 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                      <PlusCircle className="h-3 w-3" />+{stop.extraQuantity} L Extra Request
+                    </div>
+                  )}
 
                   {stop.phone && (
                     <a
@@ -601,10 +787,20 @@ function StaffCustomersPage({ stops }) {
                   {s.address}
                 </td>
                 <td className="py-3 pr-4 font-bold text-green-700">
-                  <span className="inline-flex items-center gap-1">
-                    <Droplets className="h-3.5 w-3.5" />
-                    {s.dailyQuantity} L
-                  </span>
+                  <div className="inline-flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1">
+                      <Droplets className="h-3.5 w-3.5" />
+                      {s.dailyQuantity} L
+                    </span>
+                    {(s.upcomingExtras || []).map((req) => (
+                      <span
+                        key={req.id}
+                        className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900"
+                      >
+                        +{req.extraQuantity} L Extra on {req.deliveryDate}
+                      </span>
+                    ))}
+                  </div>
                 </td>
                 <td className="py-3 text-xs font-semibold capitalize">
                   <span
