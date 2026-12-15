@@ -13,6 +13,7 @@ import {
   validatePassword,
   validatePhoneNumber,
   validatePinCode,
+  validateStaffSignupForm,
   validateStreetArea,
 } from '../src/utils/authValidation.js';
 
@@ -128,4 +129,33 @@ test('Login validation checks required email/password and format', () => {
   const good = validateLoginForm({ email: '  Admin@Dairy.com ', password: 'Password@1' });
   assert.equal(good.isValid, true);
   assert.equal(good.cleanedEmail, 'admin@dairy.com');
+});
+
+test('Delivery Staff signup validation passes valid input and rejects invalid fields', () => {
+  const validStaff = validateStaffSignupForm({
+    fullName: '  Karthik  Rao ',
+    phone: '9900012345',
+    email: ' Karthik.Staff@Example.com ',
+    routeName: 'Vijayanagar',
+    password: 'Staff@2026User',
+    confirmPassword: 'Staff@2026User',
+  });
+  assert.equal(validStaff.isValid, true);
+  assert.equal(validStaff.cleaned.fullName, 'Karthik Rao');
+  assert.equal(validStaff.cleaned.email, 'karthik.staff@example.com');
+  assert.equal(validStaff.cleaned.phone, '9900012345');
+
+  const badStaff = validateStaffSignupForm({
+    fullName: 'K1',
+    phone: '12345',
+    email: 'bad',
+    password: 'weak',
+    confirmPassword: 'other',
+  });
+  assert.equal(badStaff.isValid, false);
+  assert.ok(badStaff.errors.fullName);
+  assert.ok(badStaff.errors.phone);
+  assert.ok(badStaff.errors.email);
+  assert.ok(badStaff.errors.password);
+  assert.ok(badStaff.errors.confirmPassword);
 });

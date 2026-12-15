@@ -14,6 +14,7 @@ import {
   validateCustomerSignupForm,
   validateEmailAddress,
   validateLoginForm,
+  validateStaffSignupForm,
 } from '../utils/authValidation';
 
 function mapAuthSignupDbError(error) {
@@ -57,6 +58,43 @@ export function AuthProvider({ children }) {
   const [authError, setAuthError] = useState('');
   const authBusyRef = useRef(false);
 
+  const ensureDeliveryStaffRow = useCallback(async ({ userId, fullName, email, phone, routeName }) => {
+    const cleanedEmail = cleanEmail(email || '');
+    const { data: linked } = await supabase
+      .from('delivery_staff')
+      .update({
+        user_id: userId,
+        full_name: fullName,
+        phone: phone || '',
+        route_name: routeName || 'Gokulam North',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('email', cleanedEmail)
+      .is('user_id', null)
+      .select('id');
+
+    if (linked && linked.length > 0) return;
+
+    const { data: existingOwn } = await supabase
+      .from('delivery_staff')
+      .select('id')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (existingOwn) return;
+
+    const { error: staffErr } = await supabase.from('delivery_staff').insert({
+      user_id: userId,
+      full_name: fullName,
+      email: cleanedEmail,
+      phone: phone || '',
+      route_name: routeName || 'Gokulam North',
+      is_active: true,
+    });
+    if (staffErr && !staffErr.message.includes('duplicate')) {
+      throw new Error(staffErr.message);
+    }
+  }, []);
+
   const loadUserProfile = useCallback(async (user, { commitState = true } = {}) => {
     if (!supabase || !user) {
       if (commitState) setProfile(null);
@@ -78,10 +116,14 @@ export function AuthProvider({ children }) {
       return data;
     }
 
-    // Auto-provision CUSTOMER profile strictly on first verified login
+    // Auto-provision CUSTOMER or DELIVERY_STAFF profile strictly on first verified login (never ADMIN)
     const meta = user.user_metadata || {};
+    const intendedRole =
+      meta.signup_role === 'DELIVERY_STAFF' ? 'DELIVERY_STAFF' : 'CUSTOMER';
     const fullName = cleanFullName(
-      meta.full_name || user.email?.split('@')[0] || 'Customer'
+      meta.full_name ||
+        user.email?.split('@')[0] ||
+        (intendedRole === 'DELIVERY_STAFF' ? 'Delivery Staff' : 'Customer')
     );
     const email = cleanEmail(user.email || '');
     const phone = String(meta.phone || '').trim();
@@ -98,7 +140,7 @@ export function AuthProvider({ children }) {
     const dailyQty =
       Number(meta.daily_quantity) > 0 ? Number(meta.daily_quantity) : 1.0;
 
-    // Database trigger & RLS strictly enforce CUSTOMER role on public signup
+    // Database trigger & RLS allow CUSTOMER or DELIVERY_STAFF on public signup (blocks ADMIN)
     const { data: createdProfile, error: profErr } = await supabase
       .from('profiles')
       .upsert(
@@ -107,7 +149,7 @@ export function AuthProvider({ children }) {
           full_name: fullName,
           email,
           phone,
-          role: 'CUSTOMER',
+          role: intendedRole,
         },
         { onConflict: 'id' }
       )
@@ -116,6 +158,18 @@ export function AuthProvider({ children }) {
 
     if (profErr) {
       throw new Error(`Could not create profile: ${profErr.message}`);
+    }
+
+    if (createdProfile.role === 'DELIVERY_STAFF') {
+      await ensureDeliveryStaffRow({
+        userId: user.id,
+        fullName,
+        email,
+        phone,
+        routeName,
+      });
+      if (commitState) setProfile(createdProfile);
+      return createdProfile;
     }
 
     const { data: existingCust } = await supabase
@@ -168,7 +222,7 @@ export function AuthProvider({ children }) {
 
     if (commitState) setProfile(createdProfile);
     return createdProfile;
-  }, []);
+  }, [ensureDeliveryStaffRow]);
 
   const syncSession = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) {
@@ -448,6 +502,97 @@ export function AuthProvider({ children }) {
     }
   }
 
+  async function signUpStaff(formData) {
+    if (!supabase) {
+      throw new Error('Supabase is not configured. Check .env settings.');
+    }
+    if (authBusyRef.current) {
+      throw new Error('Account creation is already in progress. Please wait.');
+    }
+
+    const { isValid, errors, cleaned } = validateStaffSignupForm(formData);
+    if (!isValid) {
+      const firstError =
+        Object.values(errors)[0] || 'Please fix the highlighted validation errors.';
+      throw new Error(firstError);
+    }
+
+    authBusyRef.current = true;
+    try {
+      const { data: availability, error: availErr } = await supabase.rpc(
+        'check_signup_availability',
+        {
+          p_email: cleaned.email,
+          p_phone: '',
+        }
+      );
+      if (!availErr && availability?.email_exists) {
+        throw new Error('An account with this email address already exists.');
+      }
+
+      const { data: authData, error: signUpErr } = await supabase.auth.signUp({
+        email: cleaned.email,
+        password: formData.password,
+        options: {
+          emailRedirectTo: `${window.location.origin}/login`,
+          data: {
+            signup_role: 'DELIVERY_STAFF',
+            full_name: cleaned.fullName,
+            phone: cleaned.phone,
+            route_name: cleaned.routeName,
+          },
+        },
+      });
+      if (signUpErr) throw mapAuthSignupDbError(signUpErr);
+      if (
+        authData?.user &&
+        Array.isArray(authData.user.identities) &&
+        authData.user.identities.length === 0
+      ) {
+        throw new Error('An account with this email address already exists.');
+      }
+
+      if (!authData.session || !authData.user) {
+        return {
+          needsEmailVerification: true,
+          message: `Verification email sent to ${cleaned.email}. Verify your email, then sign in under Staff Login.`,
+        };
+      }
+
+      const userId = authData.user.id;
+      const { error: profErr } = await supabase.from('profiles').upsert(
+        {
+          id: userId,
+          full_name: cleaned.fullName,
+          email: cleaned.email,
+          phone: cleaned.phone,
+          role: 'DELIVERY_STAFF',
+        },
+        { onConflict: 'id' }
+      );
+      if (profErr) throw mapAuthSignupDbError(profErr);
+
+      await ensureDeliveryStaffRow({
+        userId,
+        fullName: cleaned.fullName,
+        email: cleaned.email,
+        phone: cleaned.phone,
+        routeName: cleaned.routeName,
+      });
+
+      await supabase.auth.signOut();
+      setSession(null);
+      setProfile(null);
+
+      return {
+        needsEmailVerification: false,
+        message: 'Staff account created successfully! Please sign in under Staff Login.',
+      };
+    } finally {
+      authBusyRef.current = false;
+    }
+  }
+
   async function signOut() {
     if (supabase) {
       await supabase.auth.signOut();
@@ -469,6 +614,7 @@ export function AuthProvider({ children }) {
         signIn,
         resetPassword,
         signUpCustomer,
+        signUpStaff,
         signOut,
         refreshAuth: syncSession,
       }}

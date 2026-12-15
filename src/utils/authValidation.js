@@ -179,6 +179,38 @@ export function validateCustomerSignupForm(form = {}) {
   };
 }
 
+export function validateStaffSignupForm(form = {}) {
+  const errors = {};
+
+  const fullNameErr = validateFullName(form.fullName);
+  if (fullNameErr) errors.fullName = fullNameErr;
+
+  const phoneErr = validatePhoneNumber(form.phone);
+  if (phoneErr) errors.phone = phoneErr;
+
+  const emailErr = validateEmailAddress(form.email);
+  if (emailErr) errors.email = emailErr;
+
+  const passwordErr = validatePassword(form.password);
+  if (passwordErr) errors.password = passwordErr;
+
+  const confirmErr = validateConfirmPassword(form.password, form.confirmPassword);
+  if (confirmErr) errors.confirmPassword = confirmErr;
+
+  const cleaned = {
+    fullName: cleanFullName(form.fullName),
+    phone: String(form.phone || '').trim(),
+    email: cleanEmail(form.email),
+    routeName: String(form.routeName || 'Gokulam North').trim() || 'Gokulam North',
+  };
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+    cleaned,
+  };
+}
+
 export function validateLoginForm({ email = '', password = '' }) {
   const errors = {};
   const emailErr = validateEmailAddress(email);

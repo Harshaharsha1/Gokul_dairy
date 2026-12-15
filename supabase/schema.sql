@@ -265,7 +265,7 @@ grant execute on function private.current_user_role() to authenticated;
 grant execute on function private.current_customer_id() to authenticated;
 grant execute on function private.current_staff_id() to authenticated;
 
--- Prevent non-admin users from self-assigning ADMIN or DELIVERY_STAFF roles
+-- Prevent non-admin users from self-assigning ADMIN roles
 create or replace function private.guard_profile_role()
 returns trigger
 language plpgsql
@@ -278,9 +278,11 @@ begin
     return new;
   end if;
 
-  -- Public self-signup MUST always assign CUSTOMER role regardless of client input
+  -- Public self-signup allows CUSTOMER or DELIVERY_STAFF only (never ADMIN)
   if tg_op = 'INSERT' then
-    new.role := 'CUSTOMER';
+    if new.role not in ('CUSTOMER', 'DELIVERY_STAFF') then
+      new.role := 'CUSTOMER';
+    end if;
   elsif tg_op = 'UPDATE' then
     new.role := old.role;
   end if;
@@ -662,9 +664,9 @@ create policy "Users view own profile" on public.profiles
   for select to authenticated
   using ((select auth.uid()) = id);
 
-create policy "Users insert own customer profile" on public.profiles
+create policy "Users insert own profile on signup" on public.profiles
   for insert to authenticated
-  with check ((select auth.uid()) = id and role = 'CUSTOMER');
+  with check ((select auth.uid()) = id and role in ('CUSTOMER', 'DELIVERY_STAFF'));
 
 create policy "Users update own profile" on public.profiles
   for update to authenticated

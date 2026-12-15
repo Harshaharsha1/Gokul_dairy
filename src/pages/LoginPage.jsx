@@ -20,6 +20,7 @@ import {
   validatePassword,
   validatePhoneNumber,
   validatePinCode,
+  validateStaffSignupForm,
   validateStreetArea,
 } from '../utils/authValidation';
 
@@ -126,7 +127,7 @@ function FieldFeedback({ touched, error, validText }) {
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { session, role, signIn, resetPassword, signUpCustomer } = useAuth();
+  const { session, role, signIn, resetPassword, signUpCustomer, signUpStaff } = useAuth();
 
   const [view, setView] = useState('home');
   const [signinRole, setSigninRole] = useState('CUSTOMER');
@@ -148,7 +149,7 @@ export default function LoginPage() {
   const [successScreen, setSuccessScreen] = useState(null);
 
   useEffect(() => {
-    if (session && role && !['customer_signup', 'success'].includes(view)) {
+    if (session && role && !['customer_signup', 'staff_signup', 'success'].includes(view)) {
       navigate(getHomePathForRole(role), { replace: true });
     }
   }, [session, role, navigate, view]);
@@ -160,6 +161,11 @@ export default function LoginPage() {
 
   const signupValidation = useMemo(
     () => validateCustomerSignupForm(form),
+    [form]
+  );
+
+  const staffValidation = useMemo(
+    () => validateStaffSignupForm(form),
     [form]
   );
 
@@ -273,6 +279,47 @@ export default function LoginPage() {
     } catch (err) {
       // Preserve form state on error so user does not lose entered data
       setErrorMsg(err.message || 'Customer signup failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleStaffSignup(e) {
+    e.preventDefault();
+    if (submitting) return;
+    resetMessages();
+
+    setSignupTouched({
+      fullName: true,
+      phone: true,
+      email: true,
+      password: true,
+      confirmPassword: true,
+    });
+
+    if (!staffValidation.isValid) {
+      const firstErr =
+        Object.values(staffValidation.errors)[0] ||
+        'Please fix the highlighted validation errors.';
+      setErrorMsg(firstErr);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await signUpStaff(form);
+      setSuccessScreen({
+        title: res?.needsEmailVerification ? 'Verify Your Email!' : 'Staff Account Created!',
+        body:
+          res?.message ||
+          `Welcome ${staffValidation.cleaned.fullName}! Your staff account for ${staffValidation.cleaned.email} is ready.`,
+        role: 'DELIVERY_STAFF',
+      });
+      setForm(INITIAL_SIGNUP_FORM);
+      setSignupTouched({});
+      goTo('success');
+    } catch (err) {
+      setErrorMsg(err.message || 'Staff signup failed.');
     } finally {
       setSubmitting(false);
     }
@@ -473,12 +520,21 @@ export default function LoginPage() {
                 <ArrowRight className="h-5 w-5 text-gray-300 group-hover:text-green-500 group-hover:translate-x-1 transition-all" />
               </button>
 
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 flex items-start gap-2.5">
-                <ShieldCheck className="h-4 w-4 text-green-700 shrink-0 mt-0.5" />
-                <span>
-                  Public registration is restricted to <strong>Customer</strong> accounts only. Delivery Staff and Admin accounts are created securely by Dairy Admin.
+              {/* Delivery Staff Sign Up */}
+              <button
+                type="button"
+                onClick={() => goTo('staff_signup')}
+                className="group w-full flex items-center gap-4 rounded-2xl bg-white hover:bg-teal-50 border border-gray-200 hover:border-teal-300 px-5 py-4 text-gray-800 shadow-sm transition-all hover:-translate-y-0.5"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 group-hover:bg-teal-100">
+                  <Truck className="h-5 w-5 text-teal-600" />
                 </span>
-              </div>
+                <div className="text-left flex-1">
+                  <p className="font-black text-base text-gray-800">Delivery Staff Sign Up</p>
+                  <p className="text-xs text-gray-500">Register as a delivery team member</p>
+                </div>
+                <ArrowRight className="h-5 w-5 text-gray-300 group-hover:text-teal-500 group-hover:translate-x-1 transition-all" />
+              </button>
 
               <div className="flex items-center gap-3 pt-1">
                 <div className="flex-1 h-px bg-gray-100" />
@@ -1108,6 +1164,292 @@ export default function LoginPage() {
             </div>
           )}
 
+          {/* ── STAFF SIGNUP ── */}
+          {view === 'staff_signup' && (
+            <div className="overflow-y-auto max-h-[84vh] pr-1">
+              <button
+                type="button"
+                onClick={() => goTo('home')}
+                className="mb-3 flex items-center gap-1.5 text-xs font-semibold text-gray-400 hover:text-teal-700 transition"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Back
+              </button>
+
+              <div className="flex items-center gap-3 mb-4">
+                <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-teal-100">
+                  <Truck className="h-5 w-5 text-teal-700" />
+                </span>
+                <div>
+                  <h2 className="text-xl font-black text-gray-800">Delivery Staff Sign Up</h2>
+                  <p className="text-xs text-gray-500">Register as a morning delivery team member</p>
+                </div>
+              </div>
+
+              <div className="mb-4 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-xs text-teal-800">
+                <strong>Note:</strong> Admin will assign your delivery route households after account creation.
+              </div>
+
+              <form onSubmit={handleStaffSignup} noValidate className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-500 mb-1 uppercase tracking-wide">
+                      Full Name *
+                    </label>
+                    <div className="relative">
+                      <User className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-gray-400" />
+                      <input
+                        type="text"
+                        required
+                        maxLength={60}
+                        value={form.fullName}
+                        onChange={(e) => setF('fullName', e.target.value)}
+                        onBlur={() => markBlur('fullName')}
+                        placeholder="e.g. Karthik Rao"
+                        className={`${baseInputClass} pl-10 ${inputBorderClass(
+                          signupTouched.fullName,
+                          fieldValidators.fullName()
+                        )}`}
+                      />
+                    </div>
+                    <FieldFeedback
+                      touched={signupTouched.fullName}
+                      error={fieldValidators.fullName()}
+                      validText="Valid full name"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-500 mb-1 uppercase tracking-wide">
+                      Phone Number (10 digits) *
+                    </label>
+                    <div className="relative">
+                      <Phone className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-gray-400" />
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={10}
+                        required
+                        value={form.phone}
+                        onChange={(e) => setF('phone', e.target.value)}
+                        onBlur={() => markBlur('phone')}
+                        placeholder="9900012345"
+                        className={`${baseInputClass} pl-10 ${inputBorderClass(
+                          signupTouched.phone,
+                          fieldValidators.phone()
+                        )}`}
+                      />
+                    </div>
+                    <FieldFeedback
+                      touched={signupTouched.phone}
+                      error={fieldValidators.phone()}
+                      validText="Valid Indian mobile number"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-500 mb-1 uppercase tracking-wide">
+                    Email Address *
+                  </label>
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-gray-400" />
+                    <input
+                      type="email"
+                      required
+                      value={form.email}
+                      onChange={(e) => setF('email', e.target.value)}
+                      onBlur={() => markBlur('email')}
+                      placeholder="staff@example.com"
+                      className={`${baseInputClass} pl-10 ${inputBorderClass(
+                        signupTouched.email,
+                        fieldValidators.email()
+                      )}`}
+                    />
+                  </div>
+                  <FieldFeedback
+                    touched={signupTouched.email}
+                    error={fieldValidators.email()}
+                    validText="Valid email format"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-500 mb-1 uppercase tracking-wide">
+                    Route Area
+                  </label>
+                  <select
+                    value={form.routeName}
+                    onChange={(e) => setF('routeName', e.target.value)}
+                    className={`${baseInputClass} border-gray-200 focus:border-teal-500 focus:ring-teal-100`}
+                  >
+                    {[
+                      'Gokulam North',
+                      'VV Mohalla',
+                      'Jayalakshmipuram',
+                      'Yadavagiri',
+                      'Vijayanagar',
+                      'Gokulam & Yadavagiri',
+                      'VV Mohalla & Jayalakshmipuram',
+                    ].map((r) => (
+                      <option key={r}>{r}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-500 mb-1 uppercase tracking-wide">
+                      Password *
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showFormPwd ? 'text' : 'password'}
+                        required
+                        value={form.password}
+                        onChange={(e) => setF('password', e.target.value)}
+                        onBlur={() => markBlur('password')}
+                        placeholder="Min 8 strong chars"
+                        className={`${baseInputClass} pr-10 ${inputBorderClass(
+                          signupTouched.password,
+                          fieldValidators.password()
+                        )}`}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showFormPwd ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowFormPwd((v) => !v)}
+                        className="absolute right-3.5 top-3 text-gray-400 hover:text-gray-700"
+                      >
+                        {showFormPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    <FieldFeedback
+                      touched={signupTouched.password}
+                      error={fieldValidators.password()}
+                      validText="Strong password"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-500 mb-1 uppercase tracking-wide">
+                      Confirm Password *
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showConfirmPwd ? 'text' : 'password'}
+                        required
+                        value={form.confirmPassword}
+                        onChange={(e) => setF('confirmPassword', e.target.value)}
+                        onBlur={() => markBlur('confirmPassword')}
+                        placeholder="Re-enter password"
+                        className={`${baseInputClass} pr-10 ${inputBorderClass(
+                          signupTouched.confirmPassword,
+                          fieldValidators.confirmPassword()
+                        )}`}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showConfirmPwd ? 'Hide confirm password' : 'Show confirm password'}
+                        onClick={() => setShowConfirmPwd((v) => !v)}
+                        className="absolute right-3.5 top-3 text-gray-400 hover:text-gray-700"
+                      >
+                        {showConfirmPwd ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                    <FieldFeedback
+                      touched={signupTouched.confirmPassword}
+                      error={fieldValidators.confirmPassword()}
+                      validText="Passwords match"
+                    />
+                  </div>
+                </div>
+
+                {(form.password || signupTouched.password) && (
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-slate-600">Password Strength</span>
+                      <span
+                        className={
+                          pwdAnalysis.isValid
+                            ? 'text-green-700'
+                            : pwdAnalysis.score >= 3
+                            ? 'text-amber-700'
+                            : 'text-red-600'
+                        }
+                      >
+                        {pwdAnalysis.label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {[1, 2, 3, 4, 5].map((lvl) => (
+                        <div
+                          key={lvl}
+                          className={`h-1.5 rounded-full transition-colors ${
+                            pwdAnalysis.score >= lvl
+                              ? strengthColors[pwdAnalysis.score]
+                              : 'bg-slate-200'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-2 gap-y-1 text-[10px]">
+                      {[
+                        ['length', '8+ characters'],
+                        ['upper', '1 uppercase (A-Z)'],
+                        ['lower', '1 lowercase (a-z)'],
+                        ['number', '1 number (0-9)'],
+                        ['special', '1 special char (!@#)'],
+                      ].map(([key, label]) => {
+                        const ok = pwdAnalysis.checks[key];
+                        return (
+                          <span
+                            key={key}
+                            className={`flex items-center gap-1 font-medium ${
+                              ok ? 'text-green-700' : 'text-slate-500'
+                            }`}
+                          >
+                            <Check className={`h-3 w-3 ${ok ? 'text-green-600' : 'text-slate-300'}`} />
+                            {label}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full flex items-center justify-center gap-2 rounded-2xl bg-teal-600 hover:bg-teal-700 py-3.5 text-sm font-black text-white shadow-lg shadow-teal-200 disabled:opacity-60 transition-all hover:-translate-y-0.5"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Creating Staff Account…
+                    </>
+                  ) : (
+                    'Create Staff Account →'
+                  )}
+                </button>
+
+                <p className="text-center text-xs text-gray-500">
+                  Already registered?{' '}
+                  <button
+                    type="button"
+                    onClick={() => goTo('signin')}
+                    className="font-bold text-teal-600 hover:underline"
+                  >
+                    Sign In
+                  </button>
+                </p>
+              </form>
+            </div>
+          )}
+
           {/* ── FORGOT PASSWORD ── */}
           {view === 'forgot' && (
             <div>
@@ -1176,9 +1518,9 @@ export default function LoginPage() {
                 <p className="text-xs font-black text-green-800 uppercase tracking-wide">Next Steps</p>
                 {[
                   'Click Go to Sign In below',
-                  'Select the Customer tab',
+                  `Select the ${successScreen.role === 'CUSTOMER' ? 'Customer' : 'Staff'} tab`,
                   'Enter your email and password',
-                  'Access your Customer Dashboard',
+                  `Access your ${successScreen.role === 'CUSTOMER' ? 'Customer' : 'Delivery Staff'} Dashboard`,
                 ].map((s, i) => (
                   <div key={i} className="flex items-center gap-2.5 text-sm text-green-700">
                     <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-green-600 text-white text-xs font-black">
@@ -1191,7 +1533,7 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setSigninRole('CUSTOMER');
+                  setSigninRole(successScreen.role);
                   setEmail('');
                   setPassword('');
                   setLoginTouched({ email: false, password: false });
@@ -1248,7 +1590,7 @@ export default function LoginPage() {
                 <strong>3. 15-Day Billing Cycle:</strong> Bills are generated strictly per completed 15-day period (Days 1–15 and Days 16–month end) based on verified delivered litres, and finalized only after Admin approval.
               </p>
               <p>
-                <strong>4. Account &amp; Data Privacy:</strong> Public signup creates a <strong>Customer</strong> account only. Each phone number and email address can be linked to one active household profile, protected by PostgreSQL Row Level Security.
+                <strong>4. Account &amp; Data Privacy:</strong> Customer signup creates a <strong>Customer</strong> account linked to one household profile, while Admin accounts cannot be created via public signup. All records are protected by PostgreSQL Row Level Security.
               </p>
             </div>
             <div className="mt-5 flex justify-end gap-2">
